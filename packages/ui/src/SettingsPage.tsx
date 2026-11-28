@@ -98,6 +98,8 @@ import { WorkspaceFileSearchSection } from "@/settings/WorkspaceFileSearchSectio
 import { MemorySettingsPage } from "@/settings/MemorySettingsSection.js";
 import { PersonalizationSection } from "@/settings/PersonalizationSection.js";
 import { BrowserSettingsSection } from "@/settings/BrowserSettingsSection.js";
+import { AcpSettingsSection } from "@/settings/AcpSettingsSection.js";
+import { AgentHarnessSettingsSection } from "@/settings/AgentHarnessSettingsSection.js";
 import { ComputerUseSection } from "@/settings/ComputerUseSection.js";
 import { ShortcutSettingsSection } from "@/settings/ShortcutSettingsSection.js";
 import {
@@ -2266,6 +2268,10 @@ export function SettingsPage({
                                 handleEmbeddedBrowserAllowInsecureCertificatesChange
                               }
                             />
+                          ) : activeSection === "acp" ? (
+                            <AcpSettingsSection />
+                          ) : activeSection === "agentHarness" ? (
+                            <AgentHarnessSettingsSection />
                           ) : activeSection === "computerUse" ? (
                             <ComputerUseSection
                               isDesktop={Boolean(isDesktop)}

@@ -467,6 +467,21 @@ export function createWorkspaceSlice(set: SetFn) {
       );
     },
 
+    setDraftHarness: (
+      workspacePath: string,
+      harnessId: string | null,
+      workspaceIdentity?: string,
+    ) => {
+      set((state) =>
+        updateWorkspaceState(
+          state,
+          workspacePath,
+          (current) => ({ ...current, draftHarnessId: harnessId }),
+          workspaceIdentity,
+        ),
+      );
+    },
+
     beginWorktreeHandoff: (
       workspacePath: string,
       handoff: { sessionId: string; creation: ManagedWorktreeCreation },
@@ -599,6 +614,8 @@ export function createWorkspaceSlice(set: SetFn) {
               // 新草稿默认在本地运行，也不再展示之前的 worktree 创建记录（§3.2）。
               draftWorktree: null,
               draftWorktreeCreationId: null,
+              // 新草稿默认交给 ZCode 本体执行；harness 选择只在未提交草稿期间保留。
+              draftHarnessId: null,
               // 同 cwd 可属于多个项目；换项目不能复用前一个项目的预热 runtime 目录范围。
               draftRuntimeInvalidationVersion:
                 current.draftRuntimeInvalidationVersion +

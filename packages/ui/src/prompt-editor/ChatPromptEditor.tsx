@@ -22,6 +22,7 @@ import {
 } from "@/LexicalChatInput.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { AppSlashCommand } from "@/slashCommandHelpers.js";
+import type { HarnessCommand } from "@zcode/shared/zcode-protocol-v4";
 import {
   hasWorkspaceFileDragPayload,
   readWorkspaceFileDragPayload,
@@ -94,8 +95,10 @@ export function ChatPromptEditor({
   onDrop,
   excludedSlashCommandNames,
   appSlashCommands,
+  externalSlashCommands,
   extraPlugins,
   enableMentionPanel,
+  enableSlashPanel,
 }: {
   workspacePath: string;
   workspaceIdentity?: string;
@@ -166,8 +169,12 @@ export function ChatPromptEditor({
   excludedSlashCommandNames?: readonly string[];
   /** App 层本地斜杠命令（透传 LexicalChatInput）。 */
   appSlashCommands?: readonly AppSlashCommand[];
+  /** 外部 agent harness 的命令目录（透传 LexicalChatInput）。 */
+  externalSlashCommands?: readonly HarnessCommand[];
   /** mention 面板开关（透传 LexicalChatInput）。 */
   enableMentionPanel?: boolean;
+  /** slash command 面板开关（透传 LexicalChatInput）。 */
+  enableSlashPanel?: boolean;
   /** 额外挂进编辑器的 Lexical 插件（透传 LexicalChatInput）。 */
   extraPlugins?: ReactNode;
 }) {
@@ -385,7 +392,9 @@ export function ChatPromptEditor({
         onPaste={onPaste}
         excludedSlashCommandNames={excludedSlashCommandNames}
         appSlashCommands={appSlashCommands}
+        externalSlashCommands={externalSlashCommands}
         enableMentionPanel={enableMentionPanel}
+        enableSlashPanel={enableSlashPanel}
       />
     </div>
   );

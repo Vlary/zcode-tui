@@ -194,3 +194,45 @@ Windows 和旧版本 macOS 的 6px 面板圆角使用 `rounded-md`，Windows 非
 对话面板与 Side Pane 之间的竖向分隔区域由 2px 调整为 3px，让两个面板之间保留稍多留白。当前尺寸以本文上方布局规则为准；Sidebar 和底部 Terminal 的分隔尺寸不变。Side Pane 关闭或全屏时不保留此间距，手机堆叠布局继续隐藏该拖动条。
 
 Side Pane 的 2px 指示线固定距拖动条左边 1px，避免 3px 容器内居中引入半像素偏移。SPT-E2E-000 宽度断言同步为 3px；本次未重新运行该 E2E，旧运行记录不代表新断言已验证。
+
+## Web+Server 主界面移动布局（<768px，2026-11-22）
+
+Web+Server 主界面在窄视口（`MOBILE_COMPACT_VIEWPORT_QUERY` = `max-width: 767px`，全仓唯一
+<768px 事实源，`packages/ui/src/lib/mobileTextInput.ts`）复用远控移动壳 `WebRemoteControlMobileShell`：
+`isMobileLayout = isWebRemoteControlShell || isWebRemoteControlMobileViewport`（`WorkspaceShellLayout`），
+判定是原远控条件的超集，远控行为不变。
+
+- **页面模型**：home（项目侧边栏，`renderWorkspaceSidebar`）与 chat 两页；返回键/popstate 回 home。
+  壳本身与远控身份解耦（`switcher` 可选，`WebRemoteControlTaskViewReporter` 仅远控渲染）。
+- **home → chat 导航**（2026-11-23 补，验收第 3 项）：home 页发起、且被接受的导航必须进入 chat 页。
+  远控壳由 `onWebRemoteTaskOpen` 调 `mobile.navigateToChat()`（跨工作区要等目标 Root 消费 chat 意图）；
+  主界面窄视口没有 switcher，点任务走 `handleSelectTaskInChat` 的本地分支，此前没有任何入口调用
+  `navigateToChat`，表现为任务已选中却停在 home。现在该分支被接受（未被 fail-closed 拒绝）后由
+  `renderWorkspaceSidebar(mobile)` 的包装回调进入 chat。`handleSelectTaskInChat` 为此返回是否接受。
+  - 实测（2026-11-23，390×844）：home 点任务后 `data-mobile-page="chat"`、`history.state` 带
+    `{zcodeMobilePage:"chat"}`、出现返回首页按钮；`performance.timeOrigin` 不变；返回首页后再点
+    另一工作区的任务同样进入 chat。
+  - 同类缺口（未修，登记）：窄视口主界面的「新建任务」与进入草稿入口（`handleCreateTaskInChat` /
+    `handleStartDraftInWorkspaceInChat`）按读码同样不调用 `navigateToChat`（未实测），不在本次验收项内。
+- **状态所有者**：`isWebRemoteControlMobileViewport` 仍是 WorkspaceShellLayout 内的 matchMedia 状态
+  （FP1 后订阅不再限定远控）；`isSidebarVisible` 归 `useAppPanels`（窄视口首帧 false，跨回宽视口由
+  断点 effect 恢复——仅当用户未手动重新打开；用户手动开关不覆盖）。
+- **Side Pane**：窄视口走 `renderSidePanePanel({mobileOverlay:true})` 覆盖抽屉（`w-[min(88vw,28rem)]`），
+  打开时聊天面 inert。`mobileOverlay` 只表达布局；远控身份拆分为 `isWebRemoteControlShell` 入参
+  （`compactForRemoteControl`/`PluginStorePage.isWebRemoteControl` 等能力分支逐点改读它）。
+  `mobileStacked` 死分支已清理。
+- **输入行为（FP5）**：Enter 换行、iOS 防聚焦缩放、短占位、composer 二级菜单限宽、状态面板纵向浮层
+  均按触屏视口（`useIsMobileTextInputViewport`）判定；min-w-0 收缩链与紧凑草稿空态按纯宽度视口
+  （`useIsMobileCompactViewport`）判定。带远控能力边界的分支（分享、Automations、插件商店）保持只认远控身份。
+- **安全区（FP4）**：`packages/web/index.html` viewport 加 `viewport-fit=cover`；移动壳顶栏/home/抽屉
+  与 composer 底部（`pb-[calc(env(safe-area-inset-bottom)+0.5rem)]`）补 `env(safe-area-inset-*)`。
+- **已知缺口（登记防回归，另行立项）**：
+  - 跨 768px 断点整棵子树切换重挂（`isMobileViewport` 两分支是不同子树，WebRemoteControlMobileShell
+    注释已记录同类 bug）；带 `initialTaskId` 的主界面进入移动壳默认落 home。DESIGN.md「Prefer … over
+    changing component identity」在此处豁免，旋转/拖窗跨断点时 composer 草稿与滚动位置可能重置。
+  - 移动壳 chat 内容仍用 `V4ChatPane(compactForRemoteControl=false)`（FP6 决策：不切
+    `V4WorkspaceChatArea`，避免改变远控渲染路径）；GitBranchSwitcher/ConversationRowView/
+    ConversationDraftEmptyState/ProjectComposerMenu/MessageChangeSummaryPanel 等布局类
+    `compactForRemoteControl` 分支尚未泛化窄视口。
+- **验收**：390px 下 home/chat 双页、抽屉 Side Pane、composer 贴底与安全区、旋转跨断点侧栏恢复；
+  1200px 桌面布局不受影响（回归远控 4 个 390px E2E 用例与 desktop side-pane-full-view）。

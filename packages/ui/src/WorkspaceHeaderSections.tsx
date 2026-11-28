@@ -573,7 +573,7 @@ export function WorkspaceHeaderTitleSection({
                 Item={DropdownMenuItem}
                 Separator={DropdownMenuSeparator}
                 onRestartTask={
-                  activeSessionId && !readOnlyReason
+                  activeSessionId && !readOnlyReason && !activeTaskMeta?.harness
                     ? () => {
                         void taskRestart.restart();
                       }

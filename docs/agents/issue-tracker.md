@@ -58,4 +58,3 @@
 - 插件 UI 页生命周期（2026-11-13 修复市场开关作用域时发现，发布基线已存在）：[01 后台页被禁用撤销后，重新启用再打开仍停在错误态](../issues/plugin-ui-page-lifecycle/01-disabled-page-stays-error-after-reenable.md)（needs-triage）
 - 静默提醒条目时间（2026-11-15 改为按时间计时时发现，暂不修复）：[01 带工具调用的响应，冷恢复后条目时间比 live 晚](../issues/silent-reminder-entry-time/01-tool-call-response-time-after-cold-resume.md)（needs-triage）
 - mac conversation E2E 分诊发现的疑似产品问题（2026-11-17）：[01 ToolSearch 禁用工具被重新声明](../issues/mac-e2e-1116/01-toolsearch-disallowed-tool-redeclared.md)（wontfix：设计如此）、[02 从设置页再开插件商店被关闭](../issues/mac-e2e-1116/02-plugin-store-reopen-from-settings-closes.md)（needs-triage）、[03 Bot 群聊串轮](../issues/mac-e2e-1116/03-bot-group-streaming-card-not-reset.md)（done：根因是 `turn.started` 被 strict schema 丢弃，已修）
-

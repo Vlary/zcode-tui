@@ -69,6 +69,8 @@ import {
 import type {
   AttachmentRef,
   ConversationSnapshot,
+  HarnessCommand,
+  HarnessConfigOption,
   SessionConfigState,
 } from "@zcode/shared/zcode-protocol-v4";
 import {
@@ -218,6 +220,17 @@ import {
 } from "@/lib/conversationSelectionReference.js";
 import { deleteConversationAnnotationWithUndo } from "@/selection-comment/index.js";
 import { V4ComposerCuaEntry } from "@/v4/composer/V4ComposerCuaEntry.js";
+import { V4ComposerHarnessSwitch } from "@/v4/composer/V4ComposerHarnessSwitch.js";
+import { V4HarnessOptionsMenu } from "@/v4/composer/V4HarnessOptionsMenu.js";
+import {
+  renderableHarnessOptions,
+  shouldRenderHarnessOptions,
+} from "@/v4/composer/harnessOptionGroups.js";
+import { V4ComposerHarnessUnavailableNotice } from "@/v4/composer/V4ComposerHarnessUnavailableNotice.js";
+import {
+  isAgentHarnessSelectionAvailable,
+  useAgentHarnessList,
+} from "@/v4/composer/useAgentHarnessList.js";
 import type { ModelConfigSelectGuide } from "@/ModelConfigSelect.js";
 import {
   V4ComposerModeSwitch,
@@ -556,6 +569,25 @@ export interface ConversationComposerProps {
   appSlashCommands?: readonly AppSlashCommand[];
   /** 把 composer 的 drop 路由暴露给整个对话 pane / 桌面草稿标题栏。 */
   onDropTargetControllerChange?: RegisterConversationDropTarget;
+  /** 会话交给外部 Agent Harness 执行（草稿已选或快照 config.harness 已固定）。 */
+  harnessActive?: boolean;
+  /**
+   * harness 的斜杠命令目录（快照 config.harness.commands）。harness 会话的 `/` 面板
+   * 数据面：有目录才开面板，选中后插入 `/名字` 原样发送；null/undefined = 无目录
+   * （草稿期或 harness 未推送），面板保持关闭。
+   */
+  harnessCommands?: readonly HarnessCommand[] | null;
+  /**
+   * harness 会话选项目录（快照 config.harness.options）。有可渲染选项时在 harness
+   * 徽标后显示选项菜单（模型/推理档位/速度/模式等），切换经 onSetHarnessConfigOption。
+   */
+  harnessOptions?: readonly HarnessConfigOption[];
+  /** 选项切换回调：发 setHarnessConfigOption（CAS）；失败由宿主 toast。 */
+  onSetHarnessConfigOption?: (configId: string, value: string | boolean) => void;
+  /** 未提交草稿选择的 harness id；null = ZCode 本体。会话创建后由快照 config.harness 提供。 */
+  draftHarnessId?: string | null;
+  /** 草稿态切换 harness 的回调；仅 draftMode 且未创建会话时生效。 */
+  onSelectDraftHarness?: (harnessId: string | null) => void;
 }
 
 function formatAttachmentLineCount(attachment: ChatComposerAttachment, locale: string): string {
@@ -648,6 +680,12 @@ function ConversationComposerImpl({
   suppressGoalCommands = false,
   appSlashCommands,
   onDropTargetControllerChange,
+  harnessActive = false,
+  draftHarnessId = null,
+  harnessCommands = null,
+  harnessOptions = [],
+  onSetHarnessConfigOption,
+  onSelectDraftHarness,
 }: ConversationComposerProps) {
   const remoteAvailable = useRemoteConversationAvailable();
   const remoteController = useOptionalRemoteWorkspaceController();
@@ -668,6 +706,30 @@ function ConversationComposerImpl({
   }, []);
   const disabled = disabledProp || !remoteAvailable || targetSelectionPending;
   const { intl, locale } = useZCodeIntl();
+  // Agent Harness 列表共享状态：切换器可见的形态共用 Composer 的唯一一份列表请求。
+  const harnessList = useAgentHarnessList({ enabled: harnessActive || draftMode });
+  // harness 身份：会话固定在快照 config.harness，草稿读 store 选择；无身份为 null。
+  const activeHarnessId = snapshot?.config.harness?.id ?? draftHarnessId;
+  // harness 草稿且所选 harness 已不可用（删除/停用/列表不可达）：前置拦截发送。
+  const harnessDraftSelectionUnavailable =
+    harnessActive &&
+    draftMode &&
+    !isAgentHarnessSelectionAvailable(activeHarnessId, harnessList.status, harnessList.harnesses);
+  // 提示条覆盖两种事实：列表确认不可用（unavailable）、列表就绪但没有所选项（ready 但
+  // 所选 harness 被删除/停用）；只有加载期不显示（加载期只禁用发送，不闪「不可用」）。
+  // 原因在两种事实间切换（如列表恢复但所选 harness 已被删）时 missing 保持 true，
+  // 关闭状态必须按原因区分才能让提示重新出现。
+  const harnessUnavailableReason: "list-unavailable" | "selection-missing" | null =
+    !harnessDraftSelectionUnavailable || harnessList.status === "loading"
+      ? null
+      : harnessList.status === "unavailable"
+        ? "list-unavailable"
+        : "selection-missing";
+  // 关闭状态保存「被关闭时的原因」：原因没变就保持关闭；原因一变提示重新出现，
+  // 不再只看到发送键禁用。加载中不清空已保存的原因（避免闪现窗口期被重置）。
+  const [harnessUnavailableNoticeDismissed, setHarnessUnavailableNoticeDismissed] = useState<
+    "list-unavailable" | "selection-missing" | null
+  >(null);
   const services = useOptionalServices();
   const conversationTelemetry = useScopedConversationTelemetrySupervisor({
     workspacePath,
@@ -801,19 +863,20 @@ function ConversationComposerImpl({
   // Bugfix：M3 删除旧 ChatView 后，M5 只恢复了桌面端的 false 硬编码，已登记的手机远控
   // 接线没有补回，导致 Enter 误发送。恢复旧语义：手机视口下 Enter 换行并用按钮发送；
   // 桌面端仍由 resolveChatEnterSubmits 的视口门禁保持 Enter 发送。
+  // FP5 泛化：Enter 换行是触屏输入行为，主界面 Web 窄触屏视口与远控同权。
   const enterSubmits = resolveChatEnterSubmits({
     isMobileTextInputViewport,
-    preferEnterNewline: isWebRemoteControl,
+    preferEnterNewline: isWebRemoteControl || isMobileTextInputViewport,
   });
   // 修复原因：旧 ChatView 删除后，iOS 防聚焦放大的接线没有迁到 v4 composer，
-  // 手机 Web 远控输入框会重新触发 Safari 的页面缩放。
+  // 手机 Web 远控输入框会重新触发 Safari 的页面缩放。FP5：按触屏视口判定。
   const avoidIosInputFocusZoom = shouldAvoidIosInputFocusZoom({
     isMobileTextInputViewport,
-    isWebRemoteControl,
   });
   // Bugfix：手机远控把完整能力说明放进绝对定位 placeholder 后，三行英文会越过
   // 40px 编辑区并覆盖工具栏。手机端改用短文案并限制两行；桌面端继续保留完整提示。
-  const compactMobilePlaceholder = isWebRemoteControl && isMobileTextInputViewport;
+  // FP5：短占位同样是触屏布局行为，去掉远控门槛。
+  const compactMobilePlaceholder = isMobileTextInputViewport;
   const sendShortcut = resolveChatEnterShortcut({ enterSubmits });
   const updateText = useCallback(
     (next: string) => {
@@ -845,6 +908,7 @@ function ConversationComposerImpl({
     (lifecycle !== undefined && lifecycle.state !== "ready");
 
   // ── 附件全链路（选择/粘贴/拖拽/画板/预传/门禁）──
+  // harness 会话不支持 ZCode 附件协议：整条链路随入口一起禁用。
   const attachmentsApi = useComposerAttachments({
     workspacePath,
     workspaceIdentity,
@@ -854,8 +918,9 @@ function ConversationComposerImpl({
     attachmentPut,
     onRuntimeRestart,
     onRuntimeLifecycle,
-    disabled: disabled || runtimeBlocked,
-    listenAddToChatEvents: listenAddToChatEvents && !disabled && !runtimeBlocked,
+    disabled: disabled || runtimeBlocked || harnessActive === true,
+    listenAddToChatEvents:
+      listenAddToChatEvents && !disabled && !runtimeBlocked && harnessActive !== true,
   });
   // 对齐旧版 useChatComposer：窗口级 dragover 会在指针进入 ChatView 前预先点亮
   // 整个聊天区与桌面草稿标题栏；workspace payload 的文案优先于系统附件。
@@ -1483,7 +1548,12 @@ function ConversationComposerImpl({
     !disabled &&
     !pending &&
     hasDraftToSubmit &&
-    (canReload || (routingAllowsSend && attachmentsReady && submissionReady && !runtimeBlocked));
+    (canReload ||
+      (routingAllowsSend &&
+        attachmentsReady &&
+        submissionReady &&
+        !runtimeBlocked &&
+        !harnessDraftSelectionUnavailable));
   // 旧 UI 状态机：streaming + 空草稿 → Stop；有草稿 → 发送键（入队）。
   const showStopControl = canStop && !hasDraftToSubmit;
 
@@ -1606,6 +1676,7 @@ function ConversationComposerImpl({
         !remoteAvailable ||
         !submissionReady ||
         runtimeBlocked ||
+        harnessDraftSelectionUnavailable ||
         (createSubmissionFromComposer !== undefined && submission === null) ||
         attachmentsApi.hasUnreadyAttachments
       ) {
@@ -1964,6 +2035,7 @@ function ConversationComposerImpl({
       submissionReady,
       remoteAvailable,
       runtimeBlocked,
+      harnessDraftSelectionUnavailable,
       getCodeCommentContexts,
       telemetryDraftConfig,
       modelSelectionView,
@@ -2156,19 +2228,32 @@ function ConversationComposerImpl({
       : null;
   // 切回已有会话时 lease 先切换、快照后到；未知历史不能当作新草稿，
   // 否则运行中的输入框会闪出新任务提示。只等待当前快照，不复用上一会话状态。
+  // harness 草稿占位带所选名称：会话里的名字固定在快照上（列表加载中也能取到），草稿从列表取；
+  // 都没有时退回通用「智能体」称谓。
+  const activeHarnessName =
+    snapshot?.config.harness?.name ??
+    harnessList.harnesses.find((harness) => harness.id === activeHarnessId)?.name;
+  const harnessPlaceholderName = harnessActive
+    ? (activeHarnessName ?? intl.formatMessage({ id: "chat.toolbar.agent.label" }))
+    : null;
   const normalPlaceholder =
     sessionId !== null && snapshot === null
       ? ""
       : workingDurationLabel
         ? intl.formatMessage({ id: "chat.history.workingFor" }, { duration: workingDurationLabel })
-        : intl.formatMessage({
-            id: resolveChatPlaceholderKey({
-              hasHistoryMessages: (snapshot?.rows.totalCount ?? 0) > 0,
-              isTaskProcessing: pending || inputPending || canStop,
-              // 单行输入框放不下完整的新任务提示，沿用手机远控的短文案。
-              compactNewTask: compactMobilePlaceholder || layout === "inline",
-            }),
-          });
+        : intl.formatMessage(
+            {
+              id: resolveChatPlaceholderKey({
+                hasHistoryMessages: (snapshot?.rows.totalCount ?? 0) > 0,
+                isTaskProcessing: pending || inputPending || canStop,
+                // 单行输入框放不下完整的新任务提示，沿用手机远控的短文案。
+                compactNewTask: compactMobilePlaceholder || layout === "inline",
+                harnessName: harnessPlaceholderName,
+              }),
+            },
+            // harness 占位文案带 {name}；ZCode 路径的文案没有占位符（多余的 values 会被忽略）。
+            harnessPlaceholderName !== null ? { name: harnessPlaceholderName } : undefined,
+          );
   const sendTooltipTitle = intl.formatMessage({
     id: mode === "enqueue" ? "chat.queue.enqueue" : "chat.send",
   });
@@ -2675,6 +2760,21 @@ function ConversationComposerImpl({
       }),
     [onSelectModel],
   );
+  // 「智能体」切换与模型切换同一配置埋点面；草稿选择是乐观本地事实，无需权威结果。
+  const handleSelectDraftHarnessTrace = useCallback(
+    (harnessId: string | null) =>
+      runUserAction({
+        input: {
+          featureId: "conversation.composer.config",
+          action: "change_agent",
+          trigger: "select",
+        },
+        operation: () => onSelectDraftHarness?.(harnessId),
+        completed: { resultSource: "optimistic_projection" },
+        failureStage: "agent_change",
+      }),
+    [onSelectDraftHarness],
+  );
   const submitControlNode = useMemo(
     () => (
       <div className="flex min-w-0 items-center gap-1">
@@ -2695,39 +2795,42 @@ function ConversationComposerImpl({
               workspaceIdentity={workspaceIdentity}
               sessionId={pluginUiSessionId ?? null}
             />
-            <V4ComposerModelControls
-              workspacePath={workspacePath}
-              workspaceIdentity={workspaceIdentity}
-              modelSelectionView={modelSelectionView}
-              modelSelectionState={modelSelectionState}
-              modelSelectionReload={modelSelectionReload}
-              modelSelectionRefresh={modelSelectionRefresh}
-              sessionId={sessionId ?? null}
-              phase={composerPhase}
-              provider={provider}
-              isWebRemoteControl={isWebRemoteControl}
-              isMobileViewport={isMobileTextInputViewport}
-              draftMode={draftMode}
-              draftConfig={draftConfig}
-              usage={composerUsage}
-              disabled={disabled || runtimeBlocked}
-              modelSelectionPending={modelSelectionPending}
-              onConnectionPendingChange={handleConnectionPendingChange}
-              modelLocked={highspeedCard !== null}
-              highspeedPresented={highspeedPresented}
-              highspeedEntranceAnimated={highspeedEntranceAnimated}
-              highspeedSweepActive={highspeedSweepActive}
-              highspeedExpiresAt={highspeedCard?.expiresAt}
-              highspeedModel={highspeedCard?.model}
-              activeConfigPicker={activeConfigPicker}
-              onConfigPickerOpenChange={handleConfigPickerOpenChange}
-              onSelectModel={handleSelectModelTrace}
-              onSelectThought={onSelectThought}
-              onSwitchMode={onSwitchMode}
-              onRecoverCustomModelSelection={onRecoverCustomModelSelection}
-              onSendCompressionCommand={onSendCompressionCommand}
-              modelGuide={modelGuide}
-            />
+            {/* harness 会话没有 ZCode 模型/档位/压缩语义：整簇控件不渲染，避免「选择模型」占位。 */}
+            {!harnessActive ? (
+              <V4ComposerModelControls
+                workspacePath={workspacePath}
+                workspaceIdentity={workspaceIdentity}
+                modelSelectionView={modelSelectionView}
+                modelSelectionState={modelSelectionState}
+                modelSelectionReload={modelSelectionReload}
+                modelSelectionRefresh={modelSelectionRefresh}
+                sessionId={sessionId ?? null}
+                phase={composerPhase}
+                provider={provider}
+                isWebRemoteControl={isWebRemoteControl}
+                isMobileViewport={isMobileTextInputViewport}
+                draftMode={draftMode}
+                draftConfig={draftConfig}
+                usage={composerUsage}
+                disabled={disabled || runtimeBlocked}
+                modelSelectionPending={modelSelectionPending}
+                onConnectionPendingChange={handleConnectionPendingChange}
+                modelLocked={highspeedCard !== null}
+                highspeedPresented={highspeedPresented}
+                highspeedEntranceAnimated={highspeedEntranceAnimated}
+                highspeedSweepActive={highspeedSweepActive}
+                highspeedExpiresAt={highspeedCard?.expiresAt}
+                highspeedModel={highspeedCard?.model}
+                activeConfigPicker={activeConfigPicker}
+                onConfigPickerOpenChange={handleConfigPickerOpenChange}
+                onSelectModel={handleSelectModelTrace}
+                onSelectThought={onSelectThought}
+                onSwitchMode={onSwitchMode}
+                onRecoverCustomModelSelection={onRecoverCustomModelSelection}
+                onSendCompressionCommand={onSendCompressionCommand}
+                modelGuide={modelGuide}
+              />
+            ) : null}
           </span>
         ) : null}
         {voiceInput.available && remoteAvailable ? (
@@ -2782,6 +2885,7 @@ function ConversationComposerImpl({
       canSend,
       activeConfigPicker,
       composerPhase,
+      harnessActive,
       voiceInput.available,
       voiceInput.state,
       voiceInput.toggle,
@@ -2838,19 +2942,58 @@ function ConversationComposerImpl({
   // memo 捕获整个 snapshot 会让共享词法环境中的稳定发送回调也持有旧历史；只捕获展示字段。
   const workspaceHookAdmission = snapshot?.workspaceHookAdmission;
   const workspaceMcpAdmission = snapshot?.workspaceMcpAdmission;
+  // harness 会话已固定身份：徽标优先读快照 config.harness（会话创建后固定），草稿退回 store 选择。
+  // activeHarnessId 与 harness 列表共享状态见组件顶部 hooks 区。
   const leadingActionsNode = useMemo(
     () => (
       <>
-        <V4ComposerModeSwitch
-          workspacePath={workspacePath}
-          workspaceIdentity={workspaceIdentity}
-          provider={provider}
-          draftConfig={draftConfig}
-          disabled={disabled || runtimeBlocked}
-          activeConfigPicker={activeConfigPicker}
-          onConfigPickerOpenChange={handleConfigPickerOpenChange}
-          onSwitchMode={onSwitchMode}
-        />
+        {harnessActive ? (
+          // harness 草稿/会话：权限/模式等 ZCode 专属控件让位；草稿期仍可切换（含切回 ZCode），会话创建后固定。
+          <>
+            <V4ComposerHarnessSwitch
+              selectedHarnessId={activeHarnessId}
+              selectedHarnessName={activeHarnessName}
+              selectable={draftMode}
+              onSelect={handleSelectDraftHarnessTrace}
+              list={harnessList}
+            />
+            {harnessActive &&
+            !draftMode &&
+            onSetHarnessConfigOption !== undefined &&
+            shouldRenderHarnessOptions(harnessOptions) ? (
+              // harness 会话的选项菜单（模型/推理档位/速度/模式等）：目录来自快照，
+              // 草稿期不显示（尚无目录）；无可渲染选项（select 无值列表且无 boolean）也不显示。
+              <V4HarnessOptionsMenu
+                options={renderableHarnessOptions(harnessOptions)}
+                currentModelName={snapshot?.config.model ?? null}
+                disabled={disabled || runtimeBlocked}
+                onSelect={onSetHarnessConfigOption}
+              />
+            ) : null}
+          </>
+        ) : (
+          <>
+            {/* 新建任务草稿：harness 切换器在 ZCode 权限/模式切换器左侧；正式 ZCode 会话不渲染它。 */}
+            {draftMode ? (
+              <V4ComposerHarnessSwitch
+                selectedHarnessId={draftHarnessId}
+                selectable
+                onSelect={handleSelectDraftHarnessTrace}
+                list={harnessList}
+              />
+            ) : null}
+            <V4ComposerModeSwitch
+              workspacePath={workspacePath}
+              workspaceIdentity={workspaceIdentity}
+              provider={provider}
+              draftConfig={draftConfig}
+              disabled={disabled || runtimeBlocked}
+              activeConfigPicker={activeConfigPicker}
+              onConfigPickerOpenChange={handleConfigPickerOpenChange}
+              onSwitchMode={onSwitchMode}
+            />
+          </>
+        )}
         {sessionId && workspaceHookAdmission ? (
           <WorkspaceHookPendingIndicator
             key={JSON.stringify([sessionId, workspaceHookAdmission.bundleDigest])}
@@ -2877,13 +3020,16 @@ function ConversationComposerImpl({
         ) : null}
         {/* Bug 原因：附件画廊 rebase 曾整段覆盖 leadingActions，误删 staging 的 CUA 常驻入口。
             入口自身继续负责平台、远程与设置可见性，不在 composer 重复判定。 */}
-        <V4ComposerCuaEntry
-          workspacePath={workspacePath}
-          workspaceIdentity={workspaceIdentity}
-          remoteSessionId={remoteSessionId}
-          isWebRemoteControl={isWebRemoteControl}
-          currentSessionBusy={canStop}
-        />
+        {/* harness 会话由外部 agent 执行，电脑控制是 ZCode 运行时专属入口，整体不渲染。 */}
+        {!harnessActive ? (
+          <V4ComposerCuaEntry
+            workspacePath={workspacePath}
+            workspaceIdentity={workspaceIdentity}
+            remoteSessionId={remoteSessionId}
+            isWebRemoteControl={isWebRemoteControl}
+            currentSessionBusy={canStop}
+          />
+        ) : null}
       </>
     ),
     [
@@ -2891,8 +3037,15 @@ function ConversationComposerImpl({
       canStop,
       disabled,
       runtimeBlocked,
+      activeHarnessId,
+      activeHarnessName,
       draftConfig,
+      draftHarnessId,
+      draftMode,
       handleConfigPickerOpenChange,
+      handleSelectDraftHarnessTrace,
+      harnessActive,
+      harnessList,
       isWebRemoteControl,
       onSwitchMode,
       provider,
@@ -2903,6 +3056,9 @@ function ConversationComposerImpl({
       workspaceIdentity,
       workspacePath,
       worktreeCwd,
+      harnessOptions,
+      onSetHarnessConfigOption,
+      snapshot?.config.model,
     ],
   );
   const isBlockedByInteraction = blockingRequestId !== null;
@@ -2966,6 +3122,13 @@ function ConversationComposerImpl({
             modelConfigTarget={modelConfigTarget}
           />
         </div>
+      ) : null}
+      {harnessUnavailableReason !== null &&
+      harnessUnavailableNoticeDismissed !== harnessUnavailableReason ? (
+        <V4ComposerHarnessUnavailableNotice
+          onDismiss={() => setHarnessUnavailableNoticeDismissed(harnessUnavailableReason)}
+          onRetry={harnessList.refresh}
+        />
       ) : null}
       {initialization?.status === "failed" ? (
         // 初始化中只限制执行，不额外显示提示；失败时才显示错误和重试。
@@ -3071,12 +3234,13 @@ function ConversationComposerImpl({
           enterSubmits={enterSubmits}
           onModifiedSubmit={modifiedEnterSubmits ? handleModifiedEditorSubmit : undefined}
           submitLabel={sendTooltipTitle}
-          showSlashButton
+          // harness 会话不提供 ZCode 的「添加上下文」入口（+ 菜单整体隐藏）与 / 命令按钮。
+          showSlashButton={!harnessActive}
           // @ 是 Plugin / 文件 / 对话 / 画板主入口；# 会话与 $ / ¥ / ￥ Skills
           // 仍由 MentionPlugin 保留兼容触发，但不在 + 菜单重复展示。
-          showMentionButton
+          showMentionButton={!harnessActive}
           topContent={topContentNode}
-          attachmentAction={runtimeBlocked ? undefined : attachmentAction}
+          attachmentAction={runtimeBlocked || harnessActive ? undefined : attachmentAction}
           inputTestId={TID_V4_COMPOSER_INPUT}
           inputApiRef={inputApiRef}
           promptHistory={promptHistory}
@@ -3085,10 +3249,20 @@ function ConversationComposerImpl({
           // Bugfix 原因：命令目录必须完整来自 CLI workspace slash catalog；UI 只在
           // secondary pane 按产品能力隐藏 goal，不再追加任何内建命令或别名。
           excludedSlashCommandNames={suppressGoalCommands ? ["goal"] : undefined}
-          appSlashCommands={appSlashCommands?.filter((command) =>
-            command.recovery ? recoveryAvailable : !runtimeBlocked,
-          )}
-          enableMentionPanel
+          // harness 下不提供 ZCode 命令补全（含 /reload）；文本原样发给外部 agent。
+          appSlashCommands={
+            harnessActive
+              ? []
+              : appSlashCommands?.filter((command) =>
+                  command.recovery ? recoveryAvailable : !runtimeBlocked,
+                )
+          }
+          // @ 提及面板是「添加上下文」的键盘入口：harness 会话一并禁用。
+          enableMentionPanel={!harnessActive}
+          // harness 会话的 `/` 面板只显示该 agent 推送的命令目录（externalSlashCommands），
+          // 未推送/草稿期不开面板；ZCode 会话沿用完整面板（含技能/子智能体分组）。
+          enableSlashPanel={harnessActive ? (harnessCommands?.length ?? 0) > 0 : true}
+          externalSlashCommands={harnessActive ? (harnessCommands ?? undefined) : undefined}
           leadingActions={leadingActionsNode}
           submitControl={submitControlNode}
           layout={layout}

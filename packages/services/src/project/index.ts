@@ -5,7 +5,11 @@ import type { Stats } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
 import type { ProjectRepositoryContract } from "#src/project-storage/contract.js";
-import type { ProjectDataRepositoryContract } from "#src/project-storage/index.js";
+import {
+  isLocalHostRequest,
+  type HostOwnerScope,
+  type ProjectDataRepositoryContract,
+} from "#src/project-storage/index.js";
 import type {
   IProjectService,
   ProjectDataPort,
@@ -126,6 +130,8 @@ export function createProjectService(options: {
   repository(): Promise<ProjectRepositoryContract>;
   workspaceDirectory: string;
   ownerHostId?: string;
+  /** 持库宿主装配范围；standalone server 下直连请求按本地执行（isLocalHostRequest 共用判定）。 */
+  ownerScope?: HostOwnerScope;
   directories?: ProjectDirectoryPort;
   /** 只解析现有连接；连接缺失拒绝，不创建替代 Host。 */
   resolveHost?: (hostId: string) => Promise<IProjectService>;
@@ -134,9 +140,13 @@ export function createProjectService(options: {
   data?: { port: ProjectDataPort; repository(): Promise<ProjectDataRepositoryContract> };
 }): IProjectService {
   const route = async (hostId?: string) => {
-    if (!hostId || hostId === (options.ownerHostId ?? "local")) return null;
+    // 本地判定与 prepareSession / 远端断言共用 isLocalHostRequest（remote-policy.ts）：
+    // "local"/缺省是客户端直连语义；hostId===ownerHostId 需要 standalone-server 装配背书，
+    // 防止请求方伪造持库宿主身份绕过远端限制。详见 helper 注释。
+    if (isLocalHostRequest(options.ownerHostId, hostId, options.ownerScope)) return null;
+    // isLocalHostRequest 对缺省 hostId 恒返回 true，此处 hostId 必非空；断言只为类型收窄。
     if (!options.resolveHost) throw new Error("project.host-offline");
-    return options.resolveHost(hostId);
+    return options.resolveHost(hostId!);
   };
   const creationFlights = new Map<string, Promise<ProjectDirectories>>();
   const changed = async () => {
@@ -199,10 +209,13 @@ export function createProjectService(options: {
         throw new Error("project.invalid-directory-open");
       const remote = await route(input.hostId);
       if (remote) return remote.saveProject(input);
-      const roots = input.roots
+      // hostId 只承担路由；落到本 Host 后由仓储盖章 owner 身份。Web 直连独立 Server 时
+      // UI 发的 local 与 owner（server 身份）不同，不剥离会被误判 host-immutable。
+      const { hostId: _routed, ...ownerInput } = input;
+      const roots = ownerInput.roots
         ? [
             ...new Set(
-              input.roots.map((path) => {
+              ownerInput.roots.map((path) => {
                 if (!isAbsolute(path)) throw new Error("project.absolute-path-required");
                 return normalize(path);
               }),
@@ -215,9 +228,9 @@ export function createProjectService(options: {
         }),
       );
       const result = (await options.repository()).saveProject({
-        ...input,
+        ...ownerInput,
         roots,
-        ...(input.primaryRoot ? { primaryRoot: normalize(input.primaryRoot) } : {}),
+        ...(ownerInput.primaryRoot ? { primaryRoot: normalize(ownerInput.primaryRoot) } : {}),
       });
       await changed();
       return result;
@@ -280,7 +293,15 @@ export function createProjectService(options: {
       const remote = await route(params?.hostId);
       if (remote) return remote.prepareSession({ projectId: params?.projectId });
       const id = params?.projectId;
-      const remoteOwner = Boolean(options.ownerHostId && options.ownerHostId !== "local");
+      // 与 route() 同源判定（isLocalHostRequest）：Web 直连独立 Server 的 owner 是 server
+      // 身份，但直连浏览器请求就是持库宿主本地请求；仅按 ownerHostId!=="local" 判远端会把
+      // 不带 projectId 的草稿路径全部拒绝（新建任务发送 100% 报 remote-project-required）。
+      // 远端语义保留给「控制端连被控 Host」的装配（stdio Host 的 owner 恒为 local）。
+      const remoteOwner = !isLocalHostRequest(
+        options.ownerHostId,
+        params?.hostId,
+        options.ownerScope,
+      );
       // 旧入口可绕过项目直接在远端 mkdir；必须在目录或会话副作用之前拒绝。
       if (remoteOwner && !id) throw new Error("project.remote-project-required");
       if (id && creationFlights.has(id)) return creationFlights.get(id)!;

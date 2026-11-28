@@ -159,6 +159,16 @@ export const zcodeSessionInfoSchema = z
     status: zcodeSessionStatusSchema,
     model: modelSelectionSchema.optional(),
     target: zcodeSessionGoalSchema.nullable().optional(),
+    // additive：harness 会话的外部 agent 身份（同 V4 快照 config.harness 的裁决口径）。
+    // schema 是 strict——不加这个字段，旧协议投影里写进 session.harness 的值会直接
+    // 解析失败；带 optional 才不破坏旧快照/旧发送端。
+    harness: z
+      .object({
+        id: nonEmptyString,
+        name: z.string().optional(),
+      })
+      .strict()
+      .optional(),
     createdAt: timestampMsSchema,
     updatedAt: timestampMsSchema,
   })

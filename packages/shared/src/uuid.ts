@@ -2,10 +2,26 @@ function byteToHex(byte: number): string {
   return byte.toString(16).padStart(2, "0");
 }
 
+/**
+ * 填充随机字节。优先原生 getRandomValues；非安全上下文或受限 WebView 没有它时
+ * 退化为 Math.random，只保证唯一性，不提供密码学强度。
+ * 安全用途（nonce/token/密钥/签名）不得走这里，必须自行检测并在缺失时显式失败。
+ */
+function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): void {
+  const runtimeCrypto = globalThis.crypto;
+  if (runtimeCrypto?.getRandomValues) {
+    runtimeCrypto.getRandomValues(bytes);
+    return;
+  }
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = Math.floor(Math.random() * 256);
+  }
+}
+
 /** 普通 main command 与 background wake 共用 UUID v7（48-bit 时间戳 + 随机位）。 */
 export function uuidv7(now: number = Date.now()): string {
   const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
+  fillRandomBytes(bytes);
   const ts = BigInt(now);
   bytes[0] = Number((ts >> 40n) & 0xffn);
   bytes[1] = Number((ts >> 32n) & 0xffn);
@@ -41,18 +57,18 @@ export function createUuid(): string {
     return runtimeCrypto.randomUUID();
   }
 
-  if (runtimeCrypto?.getRandomValues) {
-    const bytes = new Uint8Array(16);
-    runtimeCrypto.getRandomValues(bytes);
-    return formatUuid(bytes);
-  }
-
-  // 部分移动端 WebView 只有 `crypto` 对象但没有 `randomUUID()`，
-  // 之前 UI 初始化直接调用会在首屏崩掉。这里退回到最小可用的随机实现，
-  // 保证移动端至少能生成 tab / history / request 所需的临时 ID。
   const bytes = new Uint8Array(16);
-  for (let index = 0; index < bytes.length; index += 1) {
-    bytes[index] = Math.floor(Math.random() * 256);
-  }
+  fillRandomBytes(bytes);
   return formatUuid(bytes);
+}
+
+/**
+ * 非安全上下文本地唯一 id。
+ *
+ * 优先原生 `crypto.randomUUID()`，其次 `getRandomValues()`，最后退化为
+ * `Math.random()`；只用于本地标识（会话/草稿/实例/埋点/操作 id），
+ * 不得用于 token、密钥、签名等安全用途。
+ */
+export function createLocalId(): string {
+  return createUuid();
 }

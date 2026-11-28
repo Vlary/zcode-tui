@@ -24,6 +24,7 @@ import type { CodeViewerSource } from "@/lib/codeViewer.js";
 import { sidePaneTerminalSessionRegistry } from "@/terminal/sidePaneTerminalSessionRegistry.js";
 import {
   buildTaskSidePaneMemoryKey,
+  claimWebBrowserControlAutoReveal,
   getSidePaneCollapsedPreference,
   readTaskSidePaneMemoryState,
   saveTaskSidePaneCollapsedPreference,
@@ -69,6 +70,7 @@ import {
   openCodeViewerSidePanes,
   markCodeViewerFocusRequestApplied,
   activateGitSidePane,
+  openWebBrowserControlSidePane,
   getActiveSidePaneTab,
   getVisibleSidePaneTabs,
   sidePaneOwnerKey,
@@ -117,6 +119,7 @@ import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { areWorkspaceFilePathsEqual } from "@/workspace-file-tree/model.js";
 import { logger } from "@/logger.js";
 import { getPathLeaf, joinFilePath, toFileUrl } from "@/lib/path.js";
+import { getIsMobileCompactViewport } from "@/lib/mobileTextInput.js";
 import { shouldOpenWorkflowArtifactInBrowser } from "@/lib/workflowArtifactOpen.js";
 import { useWhiteboardStore } from "@/store/whiteboardStore.js";
 import { useModelTrajectoryOpenBridge } from "@/hooks/useModelTrajectoryOpenBridge.js";
@@ -227,6 +230,13 @@ export function useAppPanels(options: {
    */
   isWorkspaceVisible?: boolean;
   supportsEmbeddedBrowser?: boolean;
+  /**
+   * Web（standalone server）模式是否提供 Agent 浏览器控制面板。
+   * 与 supportsEmbeddedBrowser 语义独立：后者是 Electron webview 的 Human Browser 面板，
+   * 前者是 server 无头浏览器截图流面板（packages/web/src/browser-control 注入的宿主组件）。
+   * 评审修订（app-shell 语义）：不复用 browser launcher/toggle 路径，走独立入口。
+   */
+  webBrowserControlAvailable?: boolean;
   defaultWhiteboardNamePrefix: string;
   platform?: Pick<
     IPlatformService,
@@ -250,6 +260,7 @@ export function useAppPanels(options: {
     sidePaneOwnerId,
     isDesktop,
     supportsEmbeddedBrowser: explicitSupportsEmbeddedBrowser,
+    webBrowserControlAvailable,
     defaultWhiteboardNamePrefix,
     platform,
   } = options;
@@ -305,7 +316,10 @@ export function useAppPanels(options: {
   // 交互说明：侧栏显隐按钮放在 App 外层，而不是 Sidebar 内部。
   // 这样即使侧栏被隐藏，入口也仍然留在左上角，不会出现"收起后没有地方再展开"的问题；
   // 同时这里统一处理 macOS 红绿灯安全区，避免按钮和系统窗口控件重叠。
-  const [isSidebarVisible, setIsSidebarVisible] = useState(true);
+  // FP2（侧栏死态）：窄视口首帧即隐藏侧栏——移动壳的 home 页就是项目侧栏，首帧闪烁的
+  // 桌面侧栏在 <768px 只会被随后的断点 effect 再收起；跨回宽屏的恢复由
+  // WorkspaceShellLayout 的断点 effect 处理（用户手动重新打开过则不覆盖）。
+  const [isSidebarVisible, setIsSidebarVisible] = useState(() => !getIsMobileCompactViewport());
   const [browserNavigationRequest, setBrowserNavigationRequest] =
     useState<BrowserNavigationRequest | null>(null);
   const [allRecentClosedSidePaneTabs, setAllRecentClosedSidePaneTabs] = useState<
@@ -374,6 +388,19 @@ export function useAppPanels(options: {
       sidePaneOwnerIdRef.current,
       false,
     );
+  }, []);
+
+  /**
+   * 用户手动收起 Agent 浏览器面板时消费本会话的自动展开额度（面板常开修复，2026-11-23）。
+   * 面板开着时 agent 的浏览器活动只推进边沿、不占用额度；不在收起时消费，用户刚收起后
+   * agent 再用浏览器又会把面板弹开。头部直达按钮与通用「收起右侧面板」两条手动收起
+   * 路径共用本入口；无会话（草稿态）时没有可记录的维度。
+   */
+  const consumeWebBrowserControlAutoRevealForCurrentOwner = useCallback(() => {
+    const ownerTaskId = sidePaneOwnerIdRef.current;
+    if (ownerTaskId) {
+      claimWebBrowserControlAutoReveal(activeSidePaneMemoryKeyRef.current, ownerTaskId);
+    }
   }, []);
 
   const commitSidePaneState = useCallback(
@@ -1204,6 +1231,96 @@ export function useAppPanels(options: {
     });
   }, [commitSidePaneState, isDesktop, platform]);
 
+  const handleOpenWebBrowserControl = useCallback(() => {
+    if (!webBrowserControlAvailable) {
+      // 能力边界：面板宿主组件只由 Web+Server 壳注入（packages/web/src/main.tsx），
+      // 桌面/远控壳不提供截图流面板，忽略打开请求。
+      logger.info(
+        `[App] 当前壳层未提供 Agent 浏览器控制面板，忽略打开请求 workspace=${workspaceAbsPath}`,
+      );
+      return;
+    }
+
+    commitOpenedSidePaneState((current) => {
+      const next = openWebBrowserControlSidePane(current);
+      revealSidePaneForCurrentOwner();
+      logger.info(
+        `[App] 打开右侧面板 mode=web-browser-control workspace=${workspaceAbsPath} tabs=${next.tabs.length}`,
+      );
+      return next;
+    });
+  }, [
+    commitOpenedSidePaneState,
+    revealSidePaneForCurrentOwner,
+    webBrowserControlAvailable,
+    workspaceAbsPath,
+  ]);
+
+  /**
+   * 会话头部直达按钮的 toggle 语义（docs spec 第六轮修复 B1/B3）：面板未激活时打开并
+   * 激活（等价 handleOpenWebBrowserControl），已激活时收起 Side Pane——对齐终端按钮的
+   * toggle 模式。launcher/quickpick 入口仍走 open 语义不变。
+   */
+  const handleToggleWebBrowserControl = useCallback(() => {
+    if (!webBrowserControlAvailable) {
+      logger.info(
+        `[App] 当前壳层未提供 Agent 浏览器控制面板，忽略切换请求 workspace=${workspaceAbsPath}`,
+      );
+      return;
+    }
+    const activeTab = getActiveSidePaneTab(latestSidePaneMemoryRef.current.sidePaneState);
+    const isActive =
+      !latestSidePaneMemoryRef.current.isSidePaneCollapsed &&
+      activeTab?.type === "web-browser-control";
+    if (isActive) {
+      setIsSidePaneCollapsed(true);
+      saveTaskSidePaneCollapsedPreference(
+        activeSidePaneMemoryKeyRef.current,
+        sidePaneOwnerIdRef.current,
+        true,
+      );
+      consumeWebBrowserControlAutoRevealForCurrentOwner();
+      return;
+    }
+    handleOpenWebBrowserControl();
+  }, [
+    consumeWebBrowserControlAutoRevealForCurrentOwner,
+    handleOpenWebBrowserControl,
+    setIsSidePaneCollapsed,
+    webBrowserControlAvailable,
+    workspaceAbsPath,
+  ]);
+
+  /**
+   * 「agent 用浏览器时自动打开面板」的落点（docs spec 第六轮修复 B2，第七轮修订）。
+   *
+   * 面板常开修复（2026-11-23）：与手动打开（handleOpenWebBrowserControl）有两点区别——
+   * ① 会话内至多一次：claim 不到直接返回，用户手动收起后同会话不再自动弹开；
+   * ② 只置当前折叠态、不落盘对话级展开偏好（写法同 openFileUrlInBrowserSidePane）——
+   * 自动展开不是用户对「这个会话默认展开」的表态，不能覆盖头部按钮记下的收起偏好。
+   * 手动路径（头部直达按钮 toggle、launcher、quickpick）的打开/收起/偏好落盘不变；
+   * 手动收起只多一步消费本会话额度（consumeWebBrowserControlAutoRevealForCurrentOwner）。
+   */
+  const handleAutoRevealWebBrowserControl = useCallback(
+    (sessionId: string) => {
+      if (!webBrowserControlAvailable) return;
+      if (!claimWebBrowserControlAutoReveal(activeSidePaneMemoryKeyRef.current, sessionId)) {
+        return;
+      }
+      setIsSidePaneCollapsed(false);
+      commitOpenedSidePaneState(openWebBrowserControlSidePane);
+      logger.info(
+        `[App] agent 浏览器活动自动打开右侧面板 mode=web-browser-control session=${sessionId} workspace=${workspaceAbsPath}`,
+      );
+    },
+    [
+      commitOpenedSidePaneState,
+      setIsSidePaneCollapsed,
+      webBrowserControlAvailable,
+      workspaceAbsPath,
+    ],
+  );
+
   const handleToggleGit = useCallback(() => {
     commitOpenedSidePaneState((current) => {
       if (isOfficeMode && !current?.tabs.some((tab) => tab.type === "git")) return current;
@@ -1832,13 +1949,28 @@ export function useAppPanels(options: {
       sidePaneOwnerIdRef.current,
       nextCollapsed,
     );
+    // 手动收起时若激活的是 Agent 浏览器面板，同样消费本会话的自动展开额度
+    // （与头部直达按钮的收起分支同一语义，见 consumeWebBrowserControlAutoRevealForCurrentOwner）。
+    if (
+      nextCollapsed &&
+      getActiveSidePaneTab(latestSidePaneMemoryRef.current.sidePaneState)?.type ===
+        "web-browser-control"
+    ) {
+      consumeWebBrowserControlAutoRevealForCurrentOwner();
+    }
     // 与显隐在同一交互内提交，避免先显示特殊空态再由 effect 补建标签。
     if (!nextCollapsed)
       commitSidePaneState((current) => ensureSidePaneTab(current, currentSidePaneScope()));
     logger.info(
       `[App] ${nextCollapsed ? "收起" : "展开"}右侧面板 workspace=${workspaceAbsPath} tabs=${latestSidePaneMemoryRef.current.sidePaneState?.tabs.length ?? 0}`,
     );
-  }, [commitSidePaneState, currentSidePaneScope, setIsSidePaneCollapsed, workspaceAbsPath]);
+  }, [
+    commitSidePaneState,
+    consumeWebBrowserControlAutoRevealForCurrentOwner,
+    currentSidePaneScope,
+    setIsSidePaneCollapsed,
+    workspaceAbsPath,
+  ]);
 
   const handleCloseCodeViewer = useCallback(() => {
     logger.info(`[App] 关闭右侧面板 mode=code-viewer workspace=${workspaceAbsPath}`);
@@ -2129,6 +2261,9 @@ export function useAppPanels(options: {
     isSidePaneCollapsed,
     setIsSidePaneCollapsed,
     isSidebarVisible,
+    // FP2：WorkspaceShellLayout 的断点 effect 需要在窄↔宽切换时恢复/隐藏侧栏；
+    // 用户手动开关仍走 handleToggleSidebar，不受影响。
+    setIsSidebarVisible,
     browserNavigationRequest,
     setBrowserNavigationRequest,
     handleOpenFileManager,
@@ -2141,6 +2276,9 @@ export function useAppPanels(options: {
     handleToggleBrowser,
     handleOpenBrowserTab,
     handleOpenBrowserPermissionSettings,
+    handleOpenWebBrowserControl,
+    handleToggleWebBrowserControl,
+    handleAutoRevealWebBrowserControl,
     handleToggleGit,
     handleOpenGit,
     handleOpenTreemapping,

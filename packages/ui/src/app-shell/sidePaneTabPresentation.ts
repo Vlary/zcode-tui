@@ -15,6 +15,8 @@ export interface SidePaneTabPresentationLabels {
   pluginMarketTitle: string;
   newTabTitle?: string;
   browserPermissionsTitle: string;
+  /** Web（standalone server）Agent 浏览器控制面板标题；缺省回退 browserTitle。 */
+  webBrowserControlTitle?: string;
   terminalTitle: string;
   subagentTypeLabel: string;
   subagentDirectoryTitle: string;
@@ -72,6 +74,9 @@ export function getSidePaneTabSearchHint(tab: WorkspaceSidePaneTab): string {
   if (tab.type === "browser") return tab.initialUrl ?? "";
   if (tab.type === "browser-use") {
     return `${tab.title ?? ""} ${tab.sessionId} browser use`;
+  }
+  if (tab.type === "web-browser-control") {
+    return "agent browser server headless screenshot control";
   }
   if (tab.type === "new-tab") return "new tab launcher";
   if (tab.type === "git") return "git diff";
@@ -146,6 +151,9 @@ export function getSidePaneTabTypeLabel(
   }
   if (tab.type === "subagent-directory") return labels.subagentDirectoryTitle;
   if (tab.type === "browser" || tab.type === "browser-use") return labels.browserTitle;
+  if (tab.type === "web-browser-control") {
+    return labels.webBrowserControlTitle ?? labels.browserTitle;
+  }
   if (tab.type === "browser-permissions") return labels.browserPermissionsTitle;
   if (tab.type === "file-manager") return labels.fileManagerTitle ?? labels.codeViewerTitle;
   if (tab.type === "git") return labels.reviewTitle;

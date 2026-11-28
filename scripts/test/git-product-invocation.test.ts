@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { after, before, describe, it } from "node:test";
-import { buildProductGitArgs, createGitCommandProvider } from "../../packages/services/src/git/providers/gitCommandProvider.ts";
+import {
+  buildProductGitArgs,
+  createGitCommandProvider,
+} from "../../packages/services/src/git/providers/gitCommandProvider.ts";
 import { getGitNullDevicePath } from "../../packages/services/src/git/config.ts";
 
 // 运行时验收：仓库内的 .gitattributes 与 .git/config 可以安排 external diff、textconv、fsmonitor
@@ -135,13 +138,35 @@ describe("buildProductGitArgs", () => {
   const guard = ["--no-ext-diff", "--no-textconv"];
 
   it("show、log、diff 紧跟子命令带上防护参数，调用方参数原样保留", () => {
-    assert.deepEqual(buildProductGitArgs(["diff", "--stat", "HEAD"]), [...prefix, "diff", ...guard, "--stat", "HEAD"]);
-    assert.deepEqual(buildProductGitArgs(["show", "HEAD:README.md"]), [...prefix, "show", ...guard, "HEAD:README.md"]);
-    assert.deepEqual(buildProductGitArgs(["log", "-p", "-n", "1"]), [...prefix, "log", ...guard, "-p", "-n", "1"]);
+    assert.deepEqual(buildProductGitArgs(["diff", "--stat", "HEAD"]), [
+      ...prefix,
+      "diff",
+      ...guard,
+      "--stat",
+      "HEAD",
+    ]);
+    assert.deepEqual(buildProductGitArgs(["show", "HEAD:README.md"]), [
+      ...prefix,
+      "show",
+      ...guard,
+      "HEAD:README.md",
+    ]);
+    assert.deepEqual(buildProductGitArgs(["log", "-p", "-n", "1"]), [
+      ...prefix,
+      "log",
+      ...guard,
+      "-p",
+      "-n",
+      "1",
+    ]);
   });
 
   it("不输出 patch 的子命令不加防护参数", () => {
-    assert.deepEqual(buildProductGitArgs(["status", "--porcelain"]), [...prefix, "status", "--porcelain"]);
+    assert.deepEqual(buildProductGitArgs(["status", "--porcelain"]), [
+      ...prefix,
+      "status",
+      "--porcelain",
+    ]);
   });
 
   it("子命令前置全局选项时防护不生效：这是调用方约定，不是修复目标", () => {

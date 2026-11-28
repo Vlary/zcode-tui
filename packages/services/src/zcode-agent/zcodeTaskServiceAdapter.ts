@@ -1800,6 +1800,8 @@ export function createZCodeTaskServiceAdapter(
                     ? { thought: model.options.reasoningLevel }
                     : {}),
                   ...(params.mode ? { mode: toZCodeMode(params.mode) } : {}),
+                  // additive（fork）：外部 harness 选择；不传时与基线 envelope 逐字段相等。
+                  ...(params.harness ? { harness: params.harness } : {}),
                 },
                 ...(mcpServers ? { mcpServers } : {}),
               },
@@ -1845,6 +1847,10 @@ export function createZCodeTaskServiceAdapter(
       const baseMeta = await syncTaskIndexSnapshot(snapshot, null);
       const meta = await updateIndexedPresentation({
         ...baseMeta,
+        // additive（fork）：harness 会话身份随任务 meta 透传（读自旧协议投影
+        // session.harness）；任务行首写与 meta_json 落库由 harness 任务索引同步器
+        // 完成，这里的透传保证返回值/广播 payload 携带身份。
+        ...(snapshot.session.harness ? { harness: snapshot.session.harness } : {}),
         ...(params.automationId ? { cronAutomationId: params.automationId } : {}),
         // 闲时派发在创建时即盖章持久归属；月亮图标与后续系统分组归属都只看该标记。
         ...(params.offPeakTaskId ? { offPeakTaskId: params.offPeakTaskId } : {}),

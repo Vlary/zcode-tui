@@ -122,6 +122,7 @@ import {
   requestSelectionSideChatOpen,
 } from "@/lib/selectionSideChatRuntime.js";
 import { getActiveSelectionSideChatTab } from "@/lib/workspaceSidePane.js";
+import { MOBILE_COMPACT_VIEWPORT_QUERY } from "@/lib/mobileTextInput.js";
 import { logger } from "@/logger.js";
 import {
   areWorkspaceFilePathsEqual,
@@ -131,13 +132,13 @@ import type { WorkspaceShellLayoutProps } from "@/app-shell/types.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
 import { isSameWorkspaceTab } from "@/store/tabWorkspaceIdentity.js";
 import { useTabStore, useTabStoreApi } from "@/store/TabStoreProvider.js";
+import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import type {
   ComposerMentionPrefill,
   ZCodeSessionStoreState,
 } from "@/store/zcodeSessionStoreTypes.js";
 
-const WEB_REMOTE_CONTROL_MOBILE_QUERY = "(max-width: 767px)";
 const WEB_REMOTE_CONTROL_COLLAPSE_ONCE_SESSION_KEY =
   "zcode:web-remote-control:collapse-navigation-once";
 const WEB_REMOTE_CONTROL_VIEWPORT_HEIGHT_FALLBACK_PX = 800;
@@ -263,7 +264,7 @@ function getIsWebRemoteControlMobileViewport() {
   return (
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
-    window.matchMedia(WEB_REMOTE_CONTROL_MOBILE_QUERY).matches
+    window.matchMedia(MOBILE_COMPACT_VIEWPORT_QUERY).matches
   );
 }
 
@@ -372,10 +373,14 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   canTaskNavForward,
   isTerminalOpen,
   isSidebarVisible,
+  setIsSidebarVisible,
   isSidePaneOpen,
   sidePaneFullView,
   isBrowserOpen,
   supportsEmbeddedBrowser,
+  webBrowserControlPane,
+  handleOpenWebBrowserControl,
+  handleToggleWebBrowserControl,
   sidePaneState,
   recentClosedSidePaneTabs,
   projectName,
@@ -547,6 +552,35 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   const [isWebRemoteControlMobileViewport, setIsWebRemoteControlMobileViewport] = useState(
     getIsWebRemoteControlMobileViewport,
   );
+  // FP1（移动布局判定）：远控壳或 <768px 窄视口都渲染同一套移动壳；判定是原远控条件的
+  // 超集——远控行为不变，主界面窄视口直接获得移动壳（评审计论 B3 采用现有 home/chat 模型）。
+  const isMobileLayout = isWebRemoteControlShell || isWebRemoteControlMobileViewport;
+
+  // FP2（侧栏死态）：进入窄视口自动隐藏桌面侧栏（移动壳 home 页承接项目侧栏），
+  // 跨回宽视口时若用户没有手动重新打开，则恢复可见——避免「横屏后侧栏隐藏且无入口」。
+  const sidebarAutoHiddenForMobileRef = useRef(false);
+  const prevNarrowViewportRef = useRef(isWebRemoteControlMobileViewport);
+  useEffect(() => {
+    const isNarrow = isWebRemoteControlMobileViewport;
+    const wasNarrow = prevNarrowViewportRef.current;
+    prevNarrowViewportRef.current = isNarrow;
+    if (isNarrow === wasNarrow) return;
+    if (isNarrow) {
+      if (isSidebarVisible) {
+        sidebarAutoHiddenForMobileRef.current = true;
+        setIsSidebarVisible(false);
+      }
+      return;
+    }
+    // 回到宽视口：仅恢复「被自动隐藏且用户未再手动打开」的情形——用户在宽屏手动
+    // 隐藏过的侧栏（sidebarAutoHidden 未置位）不被覆盖。
+    if (sidebarAutoHiddenForMobileRef.current && !isSidebarVisible) {
+      sidebarAutoHiddenForMobileRef.current = false;
+      setIsSidebarVisible(true);
+    } else {
+      sidebarAutoHiddenForMobileRef.current = false;
+    }
+  }, [isSidebarVisible, isWebRemoteControlMobileViewport, setIsSidebarVisible]);
   const [isWebRemoteControlNavigationDragging, setIsWebRemoteControlNavigationDragging] =
     useState(false);
   const webRemoteControlNavigationHeightRef = useRef(webRemoteControlNavigationHeightPx);
@@ -869,7 +903,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   const mobileSidePanePanelElementRef = useRef<HTMLDivElement | null>(null);
   const workspaceSessionActionDisabled =
     Boolean(workspaceReadOnlyReason) || reloadSessionDisabled || reloadSessionPending;
-  const simplifyHeaderForNarrowRemote = isWebRemoteControlShell && isWebRemoteControlMobileViewport;
+  // FP5：头部简化是窄视口布局行为；主界面 <768px 与远控共用移动壳，同权简化。
+  const simplifyHeaderForNarrowRemote = isMobileLayout;
   const showTopOverlayNewTaskButton = !isSidebarVisible;
   const workspaceSidebarResizeLabel = intl.formatMessage({
     id: "workspaceSidebar.resizeSidebar",
@@ -1169,15 +1204,13 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     webRemoteControlNavigationCollapsedRef.current = isWebRemoteControlNavigationCollapsed;
   }, [isWebRemoteControlNavigationCollapsed, webRemoteControlNavigationHeightPx]);
   useEffect(() => {
-    if (
-      !isWebRemoteControlShell ||
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
+    // FP1：窄视口判定不再限远控壳——Web+Server 主界面 <768px 渲染同一套移动壳
+    // （isMobileLayout = isWebRemoteControlShell || 窄视口，见返回处），远控行为不变。
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return;
     }
 
-    const mediaQueryList = window.matchMedia(WEB_REMOTE_CONTROL_MOBILE_QUERY);
+    const mediaQueryList = window.matchMedia(MOBILE_COMPACT_VIEWPORT_QUERY);
     const syncMobileViewport = () => {
       setIsWebRemoteControlMobileViewport(mediaQueryList.matches);
     };
@@ -1194,7 +1227,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     return () => {
       mediaQueryList.removeListener(syncMobileViewport);
     };
-  }, [isWebRemoteControlShell]);
+  }, []);
 
   useEffect(() => {
     if (!isWebRemoteControlShell || typeof window === "undefined") {
@@ -1546,15 +1579,20 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       targetWorkspaceIdentity?: string,
       targetRemoteSessionId?: string,
       expectedUnreadAt?: number,
-    ) => {
+    ): boolean => {
       if (!isWebRemoteControlShell) {
+        // Web 直连独立 Server：本机身份键未命中 tab 时补开带该 identity 的本地 tab
+        // （workspace-identity-unification §7）；桌面不注册 base host，仍是仅 activate。
         const workspaceResult = ensureTaskNavigationWorkspace({
           workspacePath: targetWorkspacePath,
           workspaceIdentity: targetWorkspaceIdentity,
           activateTabByPath: tabStoreApi.getState().activateTabByPath,
-          addLocalWorkspaceTab: (workspacePath) => {
-            tabStoreApi.getState().addTab(workspacePath);
+          addLocalWorkspaceTab: (workspacePath, workspaceIdentity) => {
+            tabStoreApi
+              .getState()
+              .addTab(workspacePath, workspaceIdentity ? { workspaceIdentity } : undefined);
           },
+          baseWorkspaceHostIds: useRemoteWorkspaceSessionStore.getState().baseWorkspaceHostIds,
         });
         if (!workspaceResult.accepted) {
           logger.warn("[automations] 运行历史目标远程 workspace 未连接，保留当前页面", {
@@ -1563,12 +1601,13 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             workspacePath: targetWorkspacePath,
           });
           toast(intl.formatMessage({ id: "automations.runs.openSessionFailed" }));
-          return;
+          return false;
         }
         if (workspaceResult.openedLocalTab) {
           logger.info("[automations] 为运行历史会话补开本地 workspace tab", {
             sessionId: taskId,
             workspacePath: targetWorkspacePath,
+            ...(targetWorkspaceIdentity ? { workspaceIdentity: targetWorkspaceIdentity } : {}),
           });
         }
         const resolvedRemoteSessionId =
@@ -1599,6 +1638,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       } else {
         handleSelectTask(targetWorkspacePath, taskId, targetWorkspaceIdentity);
       }
+      // 返回是否接受：窄视口主界面的 home → chat 导航据此决定是否进入聊天页（见 renderWorkspaceSidebar）。
+      return true;
     },
     [handleSelectTask, intl, isWebRemoteControlShell, showChatMainView, tabStoreApi],
   );
@@ -2280,6 +2321,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       onCloseAllTabs={handleCloseAllSidePaneTabs}
       onReopenClosedTab={handleReopenClosedSidePaneTab}
       onOpenBrowserTab={handleOpenBrowserTab}
+      // Web Agent 浏览器控制面板：宿主组件与打开回调成对传递（宿主缺席时 launcher 不显示）。
+      webBrowserControlPane={webBrowserControlPane}
+      onOpenWebBrowserControl={handleOpenWebBrowserControl}
       onOpenBrowserPermissionSettings={handleOpenBrowserPermissionSettings}
       onOpenWhiteboard={handleOpenWhiteboard}
       onOpenDeveloperTools={handleOpenDeveloperTools}
@@ -2308,7 +2352,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       onBrowserPageMetadataChange={handleBrowserPageMetadataChange}
       onSelectGitSource={setGitSelectedSourceId}
       mobileOverlay={options.mobileOverlay}
-      mobileStacked={isWebRemoteControlShell}
+      isWebRemoteControlShell={isWebRemoteControlShell}
     />
   );
   const sidePanePanel = renderSidePanePanel();
@@ -2350,7 +2394,34 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             }
           : handleOpenSidebarFiles
       }
-      onSelectTask={handleSelectTaskInChat}
+      onSelectTask={
+        // 窄视口主界面（非远控壳）的 home → chat 导航（2026-11-23，验收第 3 项）：移动壳的
+        // home 页就是项目侧栏，点任务必须进入 chat 页。远控壳由下方 onWebRemoteTaskOpen 统一
+        // 导航（跨工作区要等目标 Root 消费 chat 意图）；主界面没有 switcher，点任务走本地
+        // 分支，此前没有任何入口调用 navigateToChat，任务已选中却停在 home。被 fail-closed
+        // 拒绝时留在 home（toast 已提示），不推进页面。
+        mobile && !isWebRemoteControlShell
+          ? (
+              targetWorkspacePath: string,
+              taskId: string,
+              targetWorkspaceIdentity?: string,
+              targetRemoteSessionId?: string,
+              expectedUnreadAt?: number,
+            ) => {
+              if (
+                handleSelectTaskInChat(
+                  targetWorkspacePath,
+                  taskId,
+                  targetWorkspaceIdentity,
+                  targetRemoteSessionId,
+                  expectedUnreadAt,
+                )
+              ) {
+                mobile.navigateToChat();
+              }
+            }
+          : handleSelectTaskInChat
+      }
       onStartDraftInWorkspace={handleStartDraftInWorkspaceInChat}
       onOpenBrowserUrl={handleOpenBrowserUrl}
       fileTreeOpenRequest={fileTreeOpenRequest}
@@ -2413,239 +2484,248 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
 
   // 断点切换曾卸载查看 Reporter，伪造离开后返回并清掉手动未读。
   // 同一 Shell 持有查看与手机导航，只替换布局内容；真实 Home/后台仍立即撤销查看。
-  const renderRemoteShell = (wideContent: ReactNode) =>
-    webRemoteControlWorkspaceSwitcher ? (
-      <WebRemoteControlMobileShell
-        isMobileViewport={isWebRemoteControlMobileViewport}
-        taskViewEnabled={
-          isWorkspaceVisible && workspaceMainView === "chat" && !isWebRemoteControlTaskSwitching
-        }
-        activeTaskId={activeTaskId}
-        activeWorkspaceIdentity={workspaceIdentity}
-        activeWorkspacePath={workspaceAbsPath}
-        initialNavigationIntent={initialWebRemoteControlMobileNavigationIntent}
-        webRemoteControlTerminalTransportState={webRemoteControlTerminalTransportState}
-        isSidePaneOpen={isSidePaneOpen}
-        onCloseSidePane={isSidePaneOpen ? handleToggleSidePane : undefined}
-        renderTaskHome={renderWorkspaceSidebar}
-        switcher={webRemoteControlWorkspaceSwitcher}
-        renderChatHeader={() =>
-          shouldRenderWorkspaceHeader ? (
-            <ScopedErrorBoundary
-              scope="workspace-header"
-              resetKeys={workspaceOnlyResetKeys}
-              variant="compact"
-              className="border-b"
+  const renderRemoteShell = (wideContent: ReactNode) => (
+    // FP1：壳本身与远控身份解耦（switcher 可选）；isMobileLayout 的调用方决定何时进入移动壳。
+    <WebRemoteControlMobileShell
+      isMobileViewport={isWebRemoteControlMobileViewport}
+      taskViewEnabled={
+        isWorkspaceVisible && workspaceMainView === "chat" && !isWebRemoteControlTaskSwitching
+      }
+      activeTaskId={activeTaskId}
+      draftFocusVersion={workspaceShellZCodeState.draftFocusVersion}
+      activeWorkspaceIdentity={workspaceIdentity}
+      activeWorkspacePath={workspaceAbsPath}
+      initialNavigationIntent={initialWebRemoteControlMobileNavigationIntent}
+      webRemoteControlTerminalTransportState={webRemoteControlTerminalTransportState}
+      isSidePaneOpen={isSidePaneOpen}
+      onCloseSidePane={isSidePaneOpen ? handleToggleSidePane : undefined}
+      renderTaskHome={renderWorkspaceSidebar}
+      switcher={webRemoteControlWorkspaceSwitcher}
+      renderChatHeader={() =>
+        shouldRenderWorkspaceHeader ? (
+          <ScopedErrorBoundary
+            scope="workspace-header"
+            resetKeys={workspaceOnlyResetKeys}
+            variant="compact"
+            className="border-b"
+          >
+            <WorkspaceHeader
+              variant={activeTaskId === null ? "draft" : "task"}
+              draftDropTargetController={
+                activeTaskId === null ? draftHeaderDropTargetController : undefined
+              }
+              readOnlyReason={workspaceReadOnlyReason}
+              workspaceAbsPath={workspaceAbsPath}
+              remoteSessionId={workspaceRemoteSessionId}
+              workspaceIdentity={workspaceIdentity}
+              remoteTarget={workspaceRemoteTarget}
+              localWorkspacePath={workspaceLocalPathForRemoteMcpSync}
+              projectName={projectName}
+              activeTaskTitle={activeTaskTitle}
+              activeTaskChangeSummary={activeTaskChangeSummary}
+              hasUpdateReady={hasUpdateStatusButton}
+              activeTaskId={activeTaskId}
+              user={user}
+              activeTraceId={activeTraceId}
+              activeSessionId={activeSessionId}
+              activeTaskProvider={activeTaskProvider}
+              resolvedActiveTaskMeta={resolvedActiveTaskMeta}
+              sessionLogPath={taskSessionFile.path}
+              nativeSessionLogProvider={taskNativeSessionLogFile.provider}
+              nativeSessionLogPath={taskNativeSessionLogFile.path}
+              nativeSessionLogExists={taskNativeSessionLogFile.exists}
+              nativeSessionLogLoading={taskNativeSessionLogFile.loading}
+              providerWorkspaceConfigPath={providerConfigFile.path}
+              providerWorkspaceConfigExists={providerConfigFile.exists}
+              providerWorkspaceConfigLoading={providerConfigFile.loading}
+              workspaceHeaderState={workspaceShellZCodeState}
+              gitSummary={gitState.summary}
+              gitDirtyFileCount={gitDirtyFileCount}
+              isMacDesktop={isMacDesktop}
+              isMacFullscreen={isMacFullscreen}
+              isWindowsDesktop={isWindowsDesktop}
+              isWebRemoteControl={isWebRemoteControlShell}
+              windowsWindowControlsRightPaddingPx={windowsWindowControlsRightPaddingPx}
+              isDesktop={isDesktop}
+              simplifyForNarrowRemote
+              isSidebarVisible={isSidebarVisible}
+              isTerminalOpen={isTerminalOpen}
+              isSidePaneOpen={isSidePaneOpen}
+              onRefreshGit={handleRefreshGit}
+              onToggleTerminal={handleToggleTerminal}
+              onToggleBrowser={handleToggleBrowser}
+              onToggleSidePane={handleToggleSidePane}
+              toggleSidePaneShortcutLabel={toggleSidePaneShortcutLabel}
+              webBrowserControlAvailable={Boolean(webBrowserControlPane)}
+              webBrowserControlActive={
+                isSidePaneOpen && sidePaneState?.activeTabId === "web-browser-control"
+              }
+              onToggleWebBrowserControl={handleToggleWebBrowserControl}
+              onReloadSession={handleReloadSession}
+              reloadSessionDisabled={workspaceSessionActionDisabled}
+              reloadSessionPending={reloadSessionPending}
+              onCreateTask={handleCreateTaskInChat}
+              onOpenWorkspace={onOpenWorkspace}
+              allowOpenWorkspace={allowOpenWorkspace}
+            />
+          </ScopedErrorBoundary>
+        ) : null
+      }
+      chatOverlay={workspaceMainView === "chat" ? renderChatFindDialog() : undefined}
+      chatContent={
+        workspaceMainView === "automations" && !isWebRemoteControlShell ? (
+          <main
+            id={AUTOMATIONS_TOAST_ANCHOR_ID}
+            className="flex h-full min-h-0 flex-1 flex-col bg-background"
+          >
+            <AutomationsMainBreadcrumbFrame
+              isDesktop={Boolean(isDesktop)}
+              sectionLabel={intl.formatMessage({
+                id: "settings.automations.title",
+              })}
+              ariaLabel={intl.formatMessage({
+                id: "automations.breadcrumbLabel",
+              })}
             >
-              <WorkspaceHeader
-                variant={activeTaskId === null ? "draft" : "task"}
-                draftDropTargetController={
-                  activeTaskId === null ? draftHeaderDropTargetController : undefined
-                }
-                readOnlyReason={workspaceReadOnlyReason}
-                workspaceAbsPath={workspaceAbsPath}
-                remoteSessionId={workspaceRemoteSessionId}
-                workspaceIdentity={workspaceIdentity}
-                remoteTarget={workspaceRemoteTarget}
-                localWorkspacePath={workspaceLocalPathForRemoteMcpSync}
-                projectName={projectName}
-                activeTaskTitle={activeTaskTitle}
-                activeTaskChangeSummary={activeTaskChangeSummary}
-                hasUpdateReady={hasUpdateStatusButton}
-                activeTaskId={activeTaskId}
-                user={user}
-                activeTraceId={activeTraceId}
-                activeSessionId={activeSessionId}
-                activeTaskProvider={activeTaskProvider}
-                resolvedActiveTaskMeta={resolvedActiveTaskMeta}
-                sessionLogPath={taskSessionFile.path}
-                nativeSessionLogProvider={taskNativeSessionLogFile.provider}
-                nativeSessionLogPath={taskNativeSessionLogFile.path}
-                nativeSessionLogExists={taskNativeSessionLogFile.exists}
-                nativeSessionLogLoading={taskNativeSessionLogFile.loading}
-                providerWorkspaceConfigPath={providerConfigFile.path}
-                providerWorkspaceConfigExists={providerConfigFile.exists}
-                providerWorkspaceConfigLoading={providerConfigFile.loading}
-                workspaceHeaderState={workspaceShellZCodeState}
-                gitSummary={gitState.summary}
-                gitDirtyFileCount={gitDirtyFileCount}
-                isMacDesktop={isMacDesktop}
-                isMacFullscreen={isMacFullscreen}
-                isWindowsDesktop={isWindowsDesktop}
-                isWebRemoteControl={isWebRemoteControlShell}
-                windowsWindowControlsRightPaddingPx={windowsWindowControlsRightPaddingPx}
-                isDesktop={isDesktop}
-                simplifyForNarrowRemote
-                isSidebarVisible={isSidebarVisible}
-                isTerminalOpen={isTerminalOpen}
-                isSidePaneOpen={isSidePaneOpen}
-                onRefreshGit={handleRefreshGit}
-                onToggleTerminal={handleToggleTerminal}
-                onToggleBrowser={handleToggleBrowser}
-                onToggleSidePane={handleToggleSidePane}
-                toggleSidePaneShortcutLabel={toggleSidePaneShortcutLabel}
-                onReloadSession={handleReloadSession}
-                reloadSessionDisabled={workspaceSessionActionDisabled}
-                reloadSessionPending={reloadSessionPending}
-                onCreateTask={handleCreateTaskInChat}
-                onOpenWorkspace={onOpenWorkspace}
-                allowOpenWorkspace={allowOpenWorkspace}
-              />
-            </ScopedErrorBoundary>
-          ) : null
-        }
-        chatOverlay={workspaceMainView === "chat" ? renderChatFindDialog() : undefined}
-        chatContent={
-          workspaceMainView === "automations" && !isWebRemoteControlShell ? (
-            <main
-              id={AUTOMATIONS_TOAST_ANCHOR_ID}
-              className="flex h-full min-h-0 flex-1 flex-col bg-background"
-            >
-              <AutomationsMainBreadcrumbFrame
-                isDesktop={Boolean(isDesktop)}
-                sectionLabel={intl.formatMessage({
-                  id: "settings.automations.title",
-                })}
-                ariaLabel={intl.formatMessage({
-                  id: "automations.breadcrumbLabel",
-                })}
+              <div
+                // 修复原因：不同 Automations tab 的内容高度不同，滚动条出现/消失会改变
+                // mx-auto 内容列的可用宽度，造成整页左右弹动；预留稳定槽位保持居中基准不变。
+                className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
               >
-                <div
-                  // 修复原因：不同 Automations tab 的内容高度不同，滚动条出现/消失会改变
-                  // mx-auto 内容列的可用宽度，造成整页左右弹动；预留稳定槽位保持居中基准不变。
-                  className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+                <ScopedErrorBoundary
+                  scope="automations-main"
+                  resetKeys={workspaceOnlyResetKeys}
+                  variant="panel"
+                  className="min-h-full"
                 >
-                  <ScopedErrorBoundary
-                    scope="automations-main"
-                    resetKeys={workspaceOnlyResetKeys}
-                    variant="panel"
-                    className="min-h-full"
-                  >
-                    <div className="mx-auto flex w-full max-w-5xl flex-col px-4 py-4 md:px-6 md:py-6">
-                      <AutomationsSection
-                        workspacePath={workspaceAbsPath}
-                        workspaceIdentity={workspaceIdentity}
-                        onCreateViaChat={handleCreateAutomationInChat}
-                        onNavigateToLaunchedRun={handleNavigateToLaunchedRun}
-                        onOpenWorkflowRun={handleOpenSavedWorkflowRun}
-                        onOpenWorkflowArtifact={handleOpenSavedWorkflowArtifact}
-                        openAutomationId={openAutomationId}
-                        openAutomationTab={openAutomationTab}
-                        onOpenAutomationConsumed={onOpenAutomationConsumed}
-                        openWorkflow={openWorkflow}
-                        onOpenWorkflowConsumed={onOpenWorkflowConsumed}
-                        onOpenSession={({ sessionId, workspacePath, workspaceIdentity }) =>
-                          handleSelectTaskInChat(workspacePath, sessionId, workspaceIdentity)
-                        }
-                      />
-                    </div>
-                  </ScopedErrorBoundary>
-                </div>
-              </AutomationsMainBreadcrumbFrame>
-            </main>
-          ) : workspaceMainView === "plugin-store" && !isWebRemoteControlShell ? (
-            <main className="flex h-full min-h-0 flex-1 flex-col bg-background">
-              <AutomationsMainBreadcrumbFrame
-                isDesktop={Boolean(isDesktop)}
-                sectionLabel={intl.formatMessage({
-                  id: "workspace.openPluginsSettings",
-                })}
-                ariaLabel={intl.formatMessage({
-                  id: "settings.breadcrumbLabel",
-                })}
-              >
-                <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-                  <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 md:px-6 md:py-6">
-                    <PluginStorePage
-                      isDesktop={isDesktop}
-                      isMacDesktop={isMacDesktop}
-                      isWindowsDesktop={isWindowsDesktop}
-                      isWebRemoteControl={isWebRemoteControlShell}
-                      key={`plugin-store:${pluginStoreOpenVersion}`}
+                  <div className="mx-auto flex w-full max-w-5xl flex-col px-4 py-4 md:px-6 md:py-6">
+                    <AutomationsSection
                       workspacePath={workspaceAbsPath}
                       workspaceIdentity={workspaceIdentity}
-                      // Bug 根因：独立插件页曾绕过切回聊天页的包装回调，任务虽被创建，
-                      // 视图仍停在插件详情，用户看到“立即试用”与示例 Prompt 点击无反应。
-                      onCreateTask={handleCreateTaskInChat}
-                      onOpenDraftUi={handleOpenDraftPluginUi}
-                      sessionId={activeTaskId}
-                      remoteSessionId={workspaceRemoteSessionId}
+                      onCreateViaChat={handleCreateAutomationInChat}
+                      onNavigateToLaunchedRun={handleNavigateToLaunchedRun}
+                      onOpenWorkflowRun={handleOpenSavedWorkflowRun}
+                      onOpenWorkflowArtifact={handleOpenSavedWorkflowArtifact}
+                      openAutomationId={openAutomationId}
+                      openAutomationTab={openAutomationTab}
+                      onOpenAutomationConsumed={onOpenAutomationConsumed}
+                      openWorkflow={openWorkflow}
+                      onOpenWorkflowConsumed={onOpenWorkflowConsumed}
+                      onOpenSession={({ sessionId, workspacePath, workspaceIdentity }) =>
+                        handleSelectTaskInChat(workspacePath, sessionId, workspaceIdentity)
+                      }
                     />
                   </div>
+                </ScopedErrorBoundary>
+              </div>
+            </AutomationsMainBreadcrumbFrame>
+          </main>
+        ) : workspaceMainView === "plugin-store" && !isWebRemoteControlShell ? (
+          <main className="flex h-full min-h-0 flex-1 flex-col bg-background">
+            <AutomationsMainBreadcrumbFrame
+              isDesktop={Boolean(isDesktop)}
+              sectionLabel={intl.formatMessage({
+                id: "workspace.openPluginsSettings",
+              })}
+              ariaLabel={intl.formatMessage({
+                id: "settings.breadcrumbLabel",
+              })}
+            >
+              <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+                <div className="mx-auto flex w-full max-w-4xl flex-col px-4 py-4 md:px-6 md:py-6">
+                  <PluginStorePage
+                    isDesktop={isDesktop}
+                    isMacDesktop={isMacDesktop}
+                    isWindowsDesktop={isWindowsDesktop}
+                    isWebRemoteControl={isWebRemoteControlShell}
+                    key={`plugin-store:${pluginStoreOpenVersion}`}
+                    workspacePath={workspaceAbsPath}
+                    workspaceIdentity={workspaceIdentity}
+                    // Bug 根因：独立插件页曾绕过切回聊天页的包装回调，任务虽被创建，
+                    // 视图仍停在插件详情，用户看到“立即试用”与示例 Prompt 点击无反应。
+                    onCreateTask={handleCreateTaskInChat}
+                    onOpenDraftUi={handleOpenDraftPluginUi}
+                    sessionId={activeTaskId}
+                    remoteSessionId={workspaceRemoteSessionId}
+                  />
                 </div>
-              </AutomationsMainBreadcrumbFrame>
-            </main>
-          ) : (
-            <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
-              {/* Bugfix: 手机远控聊天页中间层必须继续提供 flex 高度链。
+              </div>
+            </AutomationsMainBreadcrumbFrame>
+          </main>
+        ) : (
+          <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
+            {/* Bugfix: 手机远控聊天页中间层必须继续提供 flex 高度链。
                 只有 h-full 的普通 block 会让 ChatView 的 flex-1 失效，草稿空态贴顶且内部滚动被外层裁掉。 */}
-              <ScopedErrorBoundary
-                scope="workspace-chat"
-                resetKeys={workspaceDraftResetKeys}
-                variant="panel"
-                className="h-full"
-              >
-                {/* Bugfix(2026-07-05, M3 验收)：同桌面布局——绑定 activeTaskId 而非 meta 派生的
+            <ScopedErrorBoundary
+              scope="workspace-chat"
+              resetKeys={workspaceDraftResetKeys}
+              variant="panel"
+              className="h-full"
+            >
+              {/* Bugfix(2026-07-05, M3 验收)：同桌面布局——绑定 activeTaskId 而非 meta 派生的
                   activeSessionId，避免新建 v4 session 因 meta 缓存未刷新而停在 draft。 */}
-                {/* Bug 根因：计划详情功能只给桌面 V4WorkspaceChatArea 接了回调，手机卡片因此
+              {/* Bug 根因：计划详情功能只给桌面 V4WorkspaceChatArea 接了回调，手机卡片因此
                   显示按钮却无法打开抽屉；两端必须复用同一个 renderer Side Pane 入口。 */}
-                <V4ChatPane
-                  allowEscapeStopOutsidePane={
-                    isWorkspaceVisible && !isSidePaneOpen && !isSidePaneVisible
-                  }
-                  readOnly={Boolean(workspaceReadOnlyReason)}
-                  readOnlyReason={workspaceReadOnlyReason}
-                  workspacePath={workspaceAbsPath}
-                  workspaceIdentity={workspaceIdentity}
-                  isDesktop={isDesktop === true}
-                  compactForRemoteControl={isWebRemoteControlShell}
-                  sessionId={activeTaskId}
-                  provider={activeTaskProvider ?? undefined}
-                  onSessionCreated={handleV4SessionCreated}
-                  onSessionDeleted={handleV4SessionDeleted}
-                  draftComposerHeader={draftComposerHeader}
-                  gitSummary={gitState.summary}
-                  gitDirtyFileCount={gitDirtyFileCount}
-                  gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
-                  gitWorktreeChangeSummary={gitWorktreeChangeSummary}
-                  activeTaskChangeSummary={activeTaskChangeSummary}
-                  onRefreshGit={handleRefreshGit}
-                  onOpenGitReview={handleOpenGitReview}
-                  onOpenBrowserUrl={handleOpenBrowserUrl}
-                  onOpenAutomationsMain={handleOpenAutomations}
-                  onOpenCodeViewer={handleOpenCodeViewer}
-                  onAutoOpenAssistantPptx={
-                    isDesktop && !isWebRemoteControlShell ? handleAutoOpenAssistantPptx : undefined
-                  }
-                  onOpenFileLink={handleOpenMarkdownFileLink}
-                  onOpenBackgroundBash={handleOpenBackgroundBash}
-                  onOpenSubagentSession={handleOpenSubagentSession}
-                  onOpenSubagentDirectory={handleOpenSubagentDirectory}
-                  onSyncSubagentSessionTabs={handleSyncSubagentSessionTabs}
-                  onOpenPlanDetail={handleOpenPlanDetail}
-                  onOpenWorkflowRun={handleOpenWorkflowRun}
-                  onOpenWorkflowArtifact={handleOpenWorkflowArtifact}
-                  onOpenWorkflowRunDirectory={handleOpenWorkflowRunDirectory}
-                  onOpenWorkflowActorSession={handleOpenWorkflowActorSession}
-                  onOpenWorkflowWorkspace={handleOpenWorkflowWorkspace}
-                  conversationFindQuery={conversationFindQuery}
-                  conversationFindActiveIndex={conversationFindActiveIndex}
-                  conversationFindNavigationRequestId={conversationFindNavigationRequestId}
-                  onConversationFindMatchStateChange={onConversationFindMatchStateChange}
-                  searchResultHighlightRequest={activeSearchResultHighlightRequest}
-                  onSearchResultHighlightDone={onSearchResultHighlightDone}
-                />
-              </ScopedErrorBoundary>
-            </div>
-          )
-        }
-        sidePaneContent={renderSidePanePanel({ mobileOverlay: true })}
-      >
-        {wideContent}
-      </WebRemoteControlMobileShell>
-    ) : (
-      wideContent
-    );
+              <V4ChatPane
+                allowEscapeStopOutsidePane={
+                  isWorkspaceVisible && !isSidePaneOpen && !isSidePaneVisible
+                }
+                readOnly={Boolean(workspaceReadOnlyReason)}
+                readOnlyReason={workspaceReadOnlyReason}
+                workspacePath={workspaceAbsPath}
+                workspaceIdentity={workspaceIdentity}
+                isDesktop={isDesktop === true}
+                compactForRemoteControl={isWebRemoteControlShell}
+                sessionId={activeTaskId}
+                provider={activeTaskProvider ?? undefined}
+                activeTaskHarness={
+                  resolvedActiveTaskMeta?.taskId === activeTaskId
+                    ? (resolvedActiveTaskMeta?.harness ?? null)
+                    : null
+                }
+                onSessionCreated={handleV4SessionCreated}
+                onSessionDeleted={handleV4SessionDeleted}
+                draftComposerHeader={draftComposerHeader}
+                gitSummary={gitState.summary}
+                gitDirtyFileCount={gitDirtyFileCount}
+                gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
+                gitWorktreeChangeSummary={gitWorktreeChangeSummary}
+                activeTaskChangeSummary={activeTaskChangeSummary}
+                onRefreshGit={handleRefreshGit}
+                onOpenGitReview={handleOpenGitReview}
+                onOpenBrowserUrl={handleOpenBrowserUrl}
+                onOpenAutomationsMain={handleOpenAutomations}
+                onOpenCodeViewer={handleOpenCodeViewer}
+                onAutoOpenAssistantPptx={
+                  isDesktop && !isWebRemoteControlShell ? handleAutoOpenAssistantPptx : undefined
+                }
+                onOpenFileLink={handleOpenMarkdownFileLink}
+                onOpenBackgroundBash={handleOpenBackgroundBash}
+                onOpenSubagentSession={handleOpenSubagentSession}
+                onOpenSubagentDirectory={handleOpenSubagentDirectory}
+                onSyncSubagentSessionTabs={handleSyncSubagentSessionTabs}
+                onOpenPlanDetail={handleOpenPlanDetail}
+                onOpenWorkflowRun={handleOpenWorkflowRun}
+                onOpenWorkflowArtifact={handleOpenWorkflowArtifact}
+                onOpenWorkflowRunDirectory={handleOpenWorkflowRunDirectory}
+                onOpenWorkflowActorSession={handleOpenWorkflowActorSession}
+                onOpenWorkflowWorkspace={handleOpenWorkflowWorkspace}
+                conversationFindQuery={conversationFindQuery}
+                conversationFindActiveIndex={conversationFindActiveIndex}
+                conversationFindNavigationRequestId={conversationFindNavigationRequestId}
+                onConversationFindMatchStateChange={onConversationFindMatchStateChange}
+                searchResultHighlightRequest={activeSearchResultHighlightRequest}
+                onSearchResultHighlightDone={onSearchResultHighlightDone}
+              />
+            </ScopedErrorBoundary>
+          </div>
+        )
+      }
+      sidePaneContent={renderSidePanePanel({ mobileOverlay: true })}
+    >
+      {wideContent}
+    </WebRemoteControlMobileShell>
+  );
 
   const wideContent = (
     // 完成卡上那两个壳级落点（docs/dynamic-workflow/transcript-and-notifications.md「Saving the
@@ -2894,6 +2974,11 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                             onToggleBrowser={handleToggleBrowser}
                             onToggleSidePane={handleToggleSidePane}
                             toggleSidePaneShortcutLabel={toggleSidePaneShortcutLabel}
+                            webBrowserControlAvailable={Boolean(webBrowserControlPane)}
+                            webBrowserControlActive={
+                              isSidePaneOpen && sidePaneState?.activeTabId === "web-browser-control"
+                            }
+                            onToggleWebBrowserControl={handleToggleWebBrowserControl}
                             onReloadSession={handleReloadSession}
                             reloadSessionDisabled={workspaceSessionActionDisabled}
                             reloadSessionPending={reloadSessionPending}
@@ -3212,7 +3297,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       isWindowsDesktop={isWindowsDesktop}
       headerTestId={TID_APP_HEADER}
     >
-      {isWebRemoteControlShell ? renderRemoteShell(wideContent) : wideContent}
+      {isMobileLayout ? renderRemoteShell(wideContent) : wideContent}
     </DesktopWindowFrame>
   );
 });

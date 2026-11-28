@@ -53,6 +53,8 @@ interface RootWorkspaceContentProps {
   isMacDesktop?: RootProps["isMacDesktop"];
   isWindowsDesktop?: RootProps["isWindowsDesktop"];
   supportsEmbeddedBrowser: NonNullable<RootProps["supportsEmbeddedBrowser"]>;
+  webBrowserControlPane?: RootProps["webBrowserControlPane"];
+  webBrowserControlAutoReveal?: RootProps["webBrowserControlAutoReveal"];
   windowsWindowControlsRightPaddingPx?: number;
 }
 
@@ -96,6 +98,8 @@ export function RootWorkspaceContent({
   isMacDesktop,
   isWindowsDesktop,
   supportsEmbeddedBrowser,
+  webBrowserControlPane,
+  webBrowserControlAutoReveal,
   windowsWindowControlsRightPaddingPx,
 }: RootWorkspaceContentProps) {
   const workspaceKey = workspaceIdentity?.trim() || workspaceShellPath;
@@ -187,6 +191,8 @@ export function RootWorkspaceContent({
                 isMacDesktop={isMacDesktop}
                 isWindowsDesktop={isWindowsDesktop}
                 supportsEmbeddedBrowser={supportsEmbeddedBrowser}
+                webBrowserControlPane={webBrowserControlPane}
+                webBrowserControlAutoReveal={webBrowserControlAutoReveal}
               />
             </ScopedErrorBoundary>
           </ServiceProvider>

@@ -51,6 +51,7 @@ import {
 import { MentionPanel } from "./mentions/components/MentionPanel.js";
 import {
   buildAppSlashCommandSuggestions,
+  buildExternalSlashCommandSuggestions,
   buildSkillSuggestions,
   buildSubagentSuggestions,
   buildSlashSuggestions,
@@ -59,7 +60,10 @@ import {
   normalizeSlashCommandValue,
   type SlashCommandPluginProps,
 } from "./slashCommandHelpers.js";
-import { useSlashCommandMentionPanelSections } from "./slashCommandPanelSections.js";
+import {
+  resolveSlashPanelSections,
+  useSlashCommandMentionPanelSections,
+} from "./slashCommandPanelSections.js";
 import { getCurrentTextNodeSelection } from "./mentions/mentionHelpers.js";
 import {
   getActivePromptInputTokenReplacementRange,
@@ -158,18 +162,23 @@ export function SlashCommandPlugin({
   disabled = false,
   excludedCommandNames,
   appCommands,
+  externalCommands,
 }: SlashCommandPluginProps & { provider: ZCodeProvider }) {
   const [editor] = useLexicalComposerContext();
   const { intl, locale } = useZCodeIntl();
   const [activeTrigger, setActiveTrigger] = useState<ActivePromptInputTrigger | null>(null);
+  // harness 会话：命令目录来自快照 config.harness.commands（外部 agent 推送），面板的
+  // 命令/技能/子智能体分组整体切换到 harness 数据面；undefined = 非 harness，行为不变。
+  const externalMode = externalCommands !== undefined;
   // 远程 workspace 的 slashCommands 写在 workspaceIdentity 桶。
   // 这里只按 workspacePath 读取会落到 path 桶，表现为 ZCode Agent 已收到 available_commands_update 但 / 面板为空。
+  // harness 模式下该结果不进 suggestions（zustand 读，无副作用，保留调用以满足 hook 规则）。
   const commands = useSlashCommands(workspacePath, workspaceIdentity);
   const {
     agents,
     loading: subagentsLoading,
     error: subagentsError,
-  } = useSubagents(workspacePath, provider, workspaceIdentity);
+  } = useSubagents(workspacePath, provider, workspaceIdentity, !externalMode);
   const {
     skills,
     loading: skillsLoading,
@@ -178,13 +187,18 @@ export function SlashCommandPlugin({
     workspacePath,
     workspaceIdentity,
     sessionId: sessionId ?? null,
-    enabled: !disabled && activeTrigger?.trigger === "/",
+    // harness 会话没有 ZCode 技能目录：面板技能分组恒空，不发起 catalog 读取。
+    enabled: !disabled && activeTrigger?.trigger === "/" && !externalMode,
   });
   const [selectedIndex, setSelectedIndex] = useState(0);
   const dismissedSignatureRef = useRef<string | null>(null);
   const activeSignatureRef = useRef<string | null>(null);
   const activeTokenRef = useRef<ActivePromptInputTokenSnapshot | null>(null);
   const commandSuggestions = useMemo(() => {
+    if (externalCommands !== undefined) {
+      // harness 目录不做 excluded/appCommands 过滤（CLI catalog 的排除语义不适用）。
+      return buildExternalSlashCommandSuggestions(externalCommands);
+    }
     const excluded = new Set((excludedCommandNames ?? []).map(normalizeSlashCommandValue));
     const recoveryNames = new Set(
       appCommands?.filter((command) => command.recovery).map((command) => command.value),
@@ -198,8 +212,11 @@ export function SlashCommandPlugin({
       (item) => !cliValues.has(item.value) && !excluded.has(item.value),
     );
     return [...cliSuggestions, ...appSuggestions];
-  }, [appCommands, commands, excludedCommandNames]);
-  const subagentSuggestions = useMemo(() => buildSubagentSuggestions(agents), [agents]);
+  }, [appCommands, commands, excludedCommandNames, externalCommands]);
+  const subagentSuggestions = useMemo(
+    () => (externalCommands !== undefined ? [] : buildSubagentSuggestions(agents)),
+    [agents, externalCommands],
+  );
   const skillSuggestions = useMemo(
     () =>
       buildSkillSuggestions(
@@ -460,11 +477,14 @@ export function SlashCommandPlugin({
   const hasActiveQuery = (activeTrigger?.query ?? "").trim().length > 0;
   const panelDescription = hasActiveQuery
     ? ""
-    : intl.formatMessage({ id: "chat.slash.searchHint" });
+    : intl.formatMessage({
+        // harness 模式只渲染 commands 分组（无技能/子智能体），搜索提示用专属文案。
+        id: externalCommands !== undefined ? "chat.harness.searchHint" : "chat.slash.searchHint",
+      });
 
   const panelSections = useSlashCommandMentionPanelSections(
     intl,
-    commands.length,
+    externalCommands !== undefined ? externalCommands.length : commands.length,
     filteredCommandSuggestions,
     filteredSkillSuggestions,
     skillsLoading,
@@ -472,6 +492,11 @@ export function SlashCommandPlugin({
     filteredSubagentSuggestions,
     subagentsLoading,
     subagentsError,
+  );
+  // 分组裁决走纯函数（harness 模式只渲染 commands 分组；ZCode 会话原样保留三分组）。
+  const resolvedPanelSections = useMemo(
+    () => resolveSlashPanelSections(panelSections, externalCommands !== undefined),
+    [externalCommands, panelSections],
   );
 
   if (!isOpen || !container) {
@@ -483,7 +508,7 @@ export function SlashCommandPlugin({
       title={panelTitle}
       description={panelDescription}
       trigger="/"
-      sections={panelSections}
+      sections={resolvedPanelSections}
       emptyText=""
       selectedIndex={selectedIndex}
       selectionScope={activeSignature}

@@ -1,7 +1,15 @@
 /* eslint-disable max-lines -- Side pane 当前集中承载 tabs、browser/git/code-viewer 内容；完整拆分需按 pane 功能边界继续推进。 */
 import type { CreateTaskRequest } from "@/app-shell/types.js";
 import { ServiceProvider, useComposerClientNamespace } from "@/hooks/useServices.js";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import type { IServiceAccessor } from "@zcode/services";
 import {
@@ -123,6 +131,7 @@ import {
   FolderOpenIcon,
   EarthIcon,
   GlobeIcon,
+  EyeIcon,
   MessageSquareTextIcon,
   PlusIcon,
   SquareTerminalIcon,
@@ -343,6 +352,8 @@ export function AnimatedSidePanePanel({
   onCloseAllTabs,
   onReopenClosedTab,
   onOpenBrowserTab,
+  webBrowserControlPane,
+  onOpenWebBrowserControl,
   onOpenBrowserPermissionSettings,
   onOpenWhiteboard: _onOpenWhiteboard,
   onOpenDeveloperTools,
@@ -378,7 +389,7 @@ export function AnimatedSidePanePanel({
   fullView = null,
   fullViewSlotRef,
   mobileOverlay = false,
-  mobileStacked = false,
+  isWebRemoteControlShell = false,
 }: {
   services: IServiceAccessor;
   frameClassName?: string;
@@ -436,6 +447,13 @@ export function AnimatedSidePanePanel({
   onCloseAllTabs: () => void;
   onReopenClosedTab: (tabId: string) => void;
   onOpenBrowserTab: () => void;
+  /**
+   * Web（standalone server）Agent 浏览器控制面板宿主（packages/web 注入）。
+   * 存在即启用 web-browser-control tab 与 launcher；visible 只在 tab 激活且面板可见时为 true，
+   * 供宿主把截图/状态轮询限定在实际展示期间。
+   */
+  webBrowserControlPane?: ComponentType<{ visible: boolean }>;
+  onOpenWebBrowserControl: () => void;
   onOpenBrowserPermissionSettings?: (origin: string) => void;
   onOpenWhiteboard: () => void;
   onOpenDeveloperTools: () => void;
@@ -467,7 +485,12 @@ export function AnimatedSidePanePanel({
   onBrowserPageMetadataChange: (tabId: string, metadata: BrowserSidePaneMetadata) => void;
   onSelectGitSource: (value: GitChangeSourceId) => void;
   mobileOverlay?: boolean;
-  mobileStacked?: boolean;
+  /**
+   * 远控身份（FP3 评审修订）：mobileOverlay 只表达「覆盖抽屉布局」，此前被同时当作
+   * 远控身份传给 compactForRemoteControl / PluginStorePage 等能力分支——主界面 Web
+   * 窄视口走抽屉时不能误判为远控（分享、插件商店等能力边界见 RC18）。
+   */
+  isWebRemoteControlShell?: boolean;
 }) {
   const onOpenPluginUi = useOpenPluginUi();
   const pluginUiTarget = usePluginUiPaneTarget({
@@ -793,6 +816,15 @@ export function AnimatedSidePanePanel({
       icon: GlobeIcon,
       onOpen: onOpenBrowserTab,
     },
+    // 评审修订（app-shell 语义）：Agent 浏览器控制面板用独立 launcher id/文案/图标，
+    // 不与 webview 浏览器面板（browser）混用入口；宿主缺席时不进入候选列表。
+    "web-browser-control": {
+      id: "web-browser-control",
+      label: intl.formatMessage({ id: "sidePane.webBrowserControl" }),
+      description: intl.formatMessage({ id: "sidePane.launcher.webBrowserControl" }),
+      icon: EyeIcon,
+      onOpen: onOpenWebBrowserControl,
+    },
     "developer-tools": {
       id: "developer-tools",
       label: intl.formatMessage({ id: "developerTools.title" }),
@@ -807,6 +839,7 @@ export function AnimatedSidePanePanel({
     developerToolsEnabled,
     hasReviewTab,
     supportsEmbeddedBrowser,
+    webBrowserControlAvailable: Boolean(webBrowserControlPane),
   })
     .filter((itemId) => !isOfficeMode || (itemId !== "terminal" && itemId !== "review"))
     .map((itemId) => openTabLauncherItemById[itemId]);
@@ -936,6 +969,7 @@ export function AnimatedSidePanePanel({
         browserPermissionsTitle: intl.formatMessage({
           id: "browser.permission.settings",
         }),
+        webBrowserControlTitle: intl.formatMessage({ id: "sidePane.webBrowserControl" }),
         terminalTitle: intl.formatMessage({ id: "terminal.title" }),
         subagentTypeLabel: intl.formatMessage({ id: "sidePane.subagent" }),
         subagentDirectoryTitle: intl.formatMessage({
@@ -960,6 +994,8 @@ export function AnimatedSidePanePanel({
   const draggingTab = draggingTabId
     ? (visibleTabs.find((tab) => tab.id === draggingTabId) ?? null)
     : null;
+  // JSX 需要大写开头的组件引用；宿主组件经 props 注入（packages/web 注入），此处仅改名。
+  const WebBrowserControlPaneHost = webBrowserControlPane;
 
   const panelContent = (
     <div
@@ -970,15 +1006,12 @@ export function AnimatedSidePanePanel({
         "h-full overflow-hidden bg-background",
         // 开关动画期间保持内容展开宽度；截图、完整视图和手机布局仍由各自宿主定尺寸。
         !mobileOverlay &&
-          !mobileStacked &&
           !fullView &&
           !isScreenshotSurfaceActive &&
           "w-[var(--side-pane-content-width,100%)]",
         !mobileOverlay && frameClassName,
         !mobileOverlay && "border-[0.5px] shadow-xs",
-        mobileStacked && "max-md:rounded-none max-md:border-0",
         mobileOverlay && "min-w-0",
-        mobileStacked && "max-md:!w-full",
         // 完整视图：相对外层 PanelGroup 铺满整行，库管理的 panel 宽度保持不变。
         // 修复原因：插件 UI 页面挂在 body 末尾的 fixed 停靠层（无 z-index）里，外框曾用 z-10
         // 把不透明背景画在它上面，插件 tab 显示为空白。对话列内容都在 z-30 的宿主里，
@@ -1207,7 +1240,7 @@ export function AnimatedSidePanePanel({
                           <SubagentSessionSidePane
                             tab={tab}
                             focused={isVisible && tab.id === contentActiveTabId}
-                            compactForRemoteControl={mobileOverlay}
+                            compactForRemoteControl={isWebRemoteControlShell}
                             onOpenBrowserUrl={onOpenBrowserUrl}
                             onOpenCodeViewer={onOpenCodeViewer}
                             onOpenFileLink={onOpenFileLink}
@@ -1421,7 +1454,7 @@ export function AnimatedSidePanePanel({
                                 isDesktop={isDesktop}
                                 isWindowsDesktop={isWindowsDesktop}
                                 isMacDesktop={isMacDesktop}
-                                isWebRemoteControl={mobileOverlay}
+                                isWebRemoteControl={isWebRemoteControlShell}
                               />
                             </div>
                           </ServiceProvider>
@@ -1449,6 +1482,17 @@ export function AnimatedSidePanePanel({
                             origin={tab.origin}
                             isVisible={isVisible && tab.id === contentActiveTabId}
                           />
+                        ) : tab.type === "web-browser-control" ? (
+                          // Web Agent 浏览器控制面板：内容宿主由 packages/web 注入（截图轮询 +
+                          // 命令端点），不依赖 Electron webview，也不参与 browser tab 的
+                          // residency/suspend 生命周期。分支必须放在末尾 else（HumanBrowserView）
+                          // 之前——该 tab 无 source/residency 字段，落入 webview 分支会读崩。
+                          WebBrowserControlPaneHost ? (
+                            <WebBrowserControlPaneHost
+                              key={tab.id}
+                              visible={isVisible && tab.id === contentActiveTabId}
+                            />
+                          ) : null
                         ) : (
                           <HumanBrowserView
                             browserKey={tab.id}
@@ -1538,7 +1582,6 @@ export function AnimatedSidePanePanel({
             WORKSPACE_VERTICAL_RESIZE_HANDLE_CLASS_NAME,
             // 3px 间隙配 2px 指示线，固定 left:1px 会右偏 0.5px；沿用手柄 flex 居中。
             "aria-[orientation=vertical]:w-[3px]",
-            mobileStacked && "max-md:hidden",
           )}
         />
       ) : null}
@@ -1560,9 +1603,6 @@ export function AnimatedSidePanePanel({
           "!overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none",
           mobileOverlay &&
             "max-md:!h-full max-md:!w-full max-md:!min-w-0 max-md:!max-w-none max-md:!flex-1 max-md:!basis-auto max-md:border-l",
-          mobileStacked &&
-            !mobileOverlay &&
-            "max-md:!h-[min(45dvh,24rem)] max-md:!w-full max-md:!min-w-0 max-md:!max-w-none max-md:!flex-none max-md:!basis-auto max-md:border-l-0 max-md:border-t",
           // 截图期间 panel 仍保持 opacity=1，避免 opacity=0 让 Chromium 丢弃 guest
           // compositor surface；实际 browser surface 已 fixed 到窗口内的低透明合成层，不会露出 tab 栏。
           isVisible || isScreenshotSurfaceActive ? "opacity-100" : "pointer-events-none opacity-0",

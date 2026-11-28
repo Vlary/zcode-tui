@@ -53,7 +53,9 @@ function areResolvedTaskMetasEqual(left: ZCodeTaskMeta | null, right: ZCodeTaskM
     areTaskMetaJsonFieldsEqual(left.lastError, right.lastError) &&
     areTaskMetaJsonFieldsEqual(left.repairState, right.repairState) &&
     areTaskMetaJsonFieldsEqual(left.changeSummary, right.changeSummary) &&
-    areTaskMetaJsonFieldsEqual(left.target, right.target)
+    areTaskMetaJsonFieldsEqual(left.target, right.target) &&
+    // harness 身份（创建后固定；会话头部据它隐藏分享与重启入口）参与等价比较。
+    areTaskMetaJsonFieldsEqual(left.harness, right.harness)
   );
 }
 

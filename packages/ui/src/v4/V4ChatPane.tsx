@@ -44,6 +44,8 @@ export interface V4ChatPaneProps {
   compactForRemoteControl?: boolean;
   /** CLI session id；null = draft 首发。 */
   sessionId: string | null;
+  /** SessionPane.activeTaskHarness 的透传（快照到达前的 harness 会话窗口期判定）。 */
+  activeTaskHarness?: { id: string; name?: string } | null;
   /** 当前 workspace 主 pane 的打开入口，未提供时按 sidebar 统计。 */
   openTrigger?: SessionOpenTrigger;
   provider?: ZCodeProvider;
@@ -97,6 +99,7 @@ export function V4ChatPane({
   sessionId,
   openTrigger = "sidebar",
   provider,
+  activeTaskHarness = null,
   onSessionCreated,
   onSessionDeleted,
   draftComposerHeader,
@@ -161,6 +164,7 @@ export function V4ChatPane({
         isDesktop={isDesktop}
         compactForRemoteControl={compactForRemoteControl}
         provider={provider}
+        activeTaskHarness={activeTaskHarness}
         onSessionCreated={onSessionCreated}
         onSessionDeleted={onSessionDeleted}
         draftComposerHeader={draftComposerHeader}

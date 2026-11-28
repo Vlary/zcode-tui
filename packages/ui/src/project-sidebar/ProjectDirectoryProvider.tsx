@@ -9,6 +9,7 @@ import {
 import { useProjectTree } from "@/project-sidebar/useProjectTree.js";
 import { useProjectSidebarPreferences } from "@/project-sidebar/useProjectSidebarPreferences.js";
 import { useZCodeStoreWithDefault } from "@/store/StoreProvider.js";
+import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
 import { useTaskGroups } from "@/project-sidebar/useTaskGroups.js";
 import { selectSortedProjects } from "@/project-sidebar/view.js";
 import { useProjectDisplayOrderSync } from "@/project-sidebar/useProjectDisplayOrderSync.js";
@@ -137,9 +138,15 @@ function DirectoryOwner({ children, isDesktop }: { children: ReactNode; isDeskto
   useEffect(() => {
     mergeBaselineForHosts(directory.onlineHostIds, directory.tree, unreadBaseline);
   }, [directory.onlineHostIds, directory.tree]);
+  // 未读可见性与侧栏无项目任务区同一判据（见 view.ts 的 isLocalTaskHost）。这里只是对齐口径：
+  // 角标基线按 onlineHostIds（含字面 "local"）建键，Web 直连下无项目任务的 host 取不到基线，
+  // 仍不计入；且 Web 平台的 syncWindowUnreadCount 是空操作。
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const unreadTaskCount = useMemo(
-    () => countUnreadTasksSinceBaseline(directory.tree, unreadBaseline),
-    [directory.tree],
+    () => countUnreadTasksSinceBaseline(directory.tree, unreadBaseline, baseWorkspaceHostIds),
+    [directory.tree, baseWorkspaceHostIds],
   );
   useEffect(() => {
     platform?.syncWindowUnreadCount(notificationEnabled ? unreadTaskCount : 0);

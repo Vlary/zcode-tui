@@ -7,6 +7,29 @@ import {
   type MentionPanelSection,
 } from "@/mentions/components/MentionPanel.js";
 
+/**
+ * harness 模式只保留 commands 分组：技能/子智能体分组在 harness 会话恒为空，而
+ * MentionPanel 对空分组照常推入标题与空态行（子智能体目录加载中还有占位/错误行），
+ * 渲染出来只是噪音。
+ */
+export function panelSectionsForHarnessCommands(
+  sections: MentionPanelSection[],
+): MentionPanelSection[] {
+  return sections.filter((section) => section.id === "commands");
+}
+
+/**
+ * 面板分组裁决的唯一入口：非 harness 模式原样返回（ZCode 会话必须保留技能/子智能体
+ * 分组，顺序与引用不变）；harness 模式只留 commands。SlashCommandPlugin 只调用它，
+ * 「恒过滤」导致 ZCode 会话丢分组的回归由单测守护。
+ */
+export function resolveSlashPanelSections(
+  sections: MentionPanelSection[],
+  externalMode: boolean,
+): MentionPanelSection[] {
+  return externalMode ? panelSectionsForHarnessCommands(sections) : sections;
+}
+
 export function useSlashCommandMentionPanelSections(
   intl: IntlInstance,
   commandsLength: number,

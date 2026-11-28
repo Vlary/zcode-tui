@@ -15,13 +15,8 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": [
-          "E2E_ACTIVITY_WORKFLOW_CLEAR"
-        ],
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ]
+        "lastUserMessageIncludes": ["E2E_ACTIVITY_WORKFLOW_CLEAR"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
       },
       "response": {
         "statusCode": 200,
@@ -45,13 +40,8 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": [
-          "E2E_ACTIVITY_MIXED_CHILD_CHILD"
-        ],
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ]
+        "lastUserMessageIncludes": ["E2E_ACTIVITY_MIXED_CHILD_CHILD"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
       },
       "response": {
         "statusCode": 200,
@@ -97,13 +87,8 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ],
-        "lastUserMessageIncludes": [
-          "E2E_ACTIVITY_MIXED_START"
-        ]
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ACTIVITY_MIXED_START"]
       },
       "response": {
         "statusCode": 200,
@@ -142,14 +127,8 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ],
-        "bodyIncludes": [
-          "E2E_ACTIVITY_MIXED_START",
-          "toolu_activity_mixed_agent"
-        ]
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ACTIVITY_MIXED_START", "toolu_activity_mixed_agent"]
       },
       "response": {
         "statusCode": 200,
@@ -168,10 +147,7 @@
         "method": "POST",
         "pathIncludes": "/messages",
         "bodyExcludes": [],
-        "bodyIncludes": [
-          "Generate a concise title",
-          "E2E_DWR_"
-        ]
+        "bodyIncludes": ["Generate a concise title", "E2E_DWR_"]
       },
       "response": {
         "statusCode": 200,
@@ -193,17 +169,13 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "You are a subagent inside a dynamic workflow run"
-        ],
+        "bodyIncludes": ["You are a subagent inside a dynamic workflow run"],
         "bodyExcludes": [
           "Generate a concise title",
           "CRITICAL: Respond with TEXT ONLY",
           "You are now acting as the memory extraction subagent"
         ],
-        "lastUserMessageIncludes": [
-          "E2E_DWR_TASK_A"
-        ]
+        "lastUserMessageIncludes": ["E2E_DWR_TASK_A"]
       },
       "response": {
         "statusCode": 200,
@@ -222,17 +194,13 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "You are a subagent inside a dynamic workflow run"
-        ],
+        "bodyIncludes": ["You are a subagent inside a dynamic workflow run"],
         "bodyExcludes": [
           "Generate a concise title",
           "CRITICAL: Respond with TEXT ONLY",
           "You are now acting as the memory extraction subagent"
         ],
-        "lastUserMessageIncludes": [
-          "E2E_DWR_TASK_B"
-        ]
+        "lastUserMessageIncludes": ["E2E_DWR_TASK_B"]
       },
       "response": {
         "statusCode": 200,
@@ -251,17 +219,13 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "You are a subagent inside a dynamic workflow run"
-        ],
+        "bodyIncludes": ["You are a subagent inside a dynamic workflow run"],
         "bodyExcludes": [
           "Generate a concise title",
           "CRITICAL: Respond with TEXT ONLY",
           "You are now acting as the memory extraction subagent"
         ],
-        "lastUserMessageIncludes": [
-          "E2E_DWR_TASK_C"
-        ]
+        "lastUserMessageIncludes": ["E2E_DWR_TASK_C"]
       },
       "response": {
         "statusCode": 200,
@@ -318,9 +282,7 @@
           "You are a subagent inside a dynamic workflow run",
           "toolu_dwr_skill"
         ],
-        "lastUserMessageIncludes": [
-          "E2E_DWR_START"
-        ]
+        "lastUserMessageIncludes": ["E2E_DWR_START"]
       },
       "response": {
         "statusCode": 200,
@@ -352,10 +314,7 @@
           "You are a subagent inside a dynamic workflow run",
           "toolu_dwr_create"
         ],
-        "bodyIncludes": [
-          "E2E_DWR_START",
-          "toolu_dwr_skill"
-        ]
+        "bodyIncludes": ["E2E_DWR_START", "toolu_dwr_skill"]
       },
       "response": {
         "statusCode": 200,
@@ -387,13 +346,8 @@
           "You are now acting as the memory extraction subagent",
           "You are a subagent inside a dynamic workflow run"
         ],
-        "bodyIncludes": [
-          "E2E_DWR_START"
-        ],
-        "lastUserMessageIncludes": [
-          "<task-notification>",
-          "<status>completed</status>"
-        ]
+        "bodyIncludes": ["E2E_DWR_START"],
+        "lastUserMessageIncludes": ["<task-notification>", "<status>completed</status>"]
       },
       "response": {
         "statusCode": 200,
@@ -418,10 +372,7 @@
           "You are now acting as the memory extraction subagent",
           "You are a subagent inside a dynamic workflow run"
         ],
-        "bodyIncludes": [
-          "E2E_DWR_START",
-          "toolu_dwr_create"
-        ]
+        "bodyIncludes": ["E2E_DWR_START", "toolu_dwr_create"]
       },
       "response": {
         "statusCode": 200,

@@ -15,7 +15,9 @@ export const zhCN: ZCodeCopy = {
 不传 command 时，zcode 会打开全屏 TUI。
 
 命令:
-  app-server 运行 ZCode Protocol stdio app server
+  acp        以 ACP（Agent Client Protocol）agent 身份服务 stdio，可被 Zed 等编辑器驱动
+  connect [目标]  SSH 连接远程工作区（agent 在远端运行；--deploy 自动部署 CLI）
+  web        启动 Web UI（--port/--host/--open；复用仓库内 packages/server + packages/web）
   commands   列出自定义 slash commands（\`commands list\`）
   doctor     检查运行时和打包假设
   login [zai|bigmodel]  通过浏览器授权登录
@@ -32,6 +34,8 @@ export const zhCN: ZCodeCopy = {
   --memory-bench   配合 --prompt 开启自动 Memory 提取并等待后退出（需已开启 Memory）
   --browser-use <mode> 启用 Browser Use backend（当前支持：headless）
   --surface <surface>  设置无头 prompt/app-server 的呈现面：terminal 或 desktop
+  --standalone     配合 app-server：进程自己读取共享登录凭据，而不是由宿主推送账户配置
+                   （由 zcode acp 使用；默认关闭）
   --browser-executable <path> headless Browser Use 使用的 Chrome/Chromium 路径
   --browser-state <path> 注入 headless Browser Use 会话的 Playwright 登录态文件
   --no-browser-state 不加载默认登录态文件（~/.zcode/cli/browser-state.json）

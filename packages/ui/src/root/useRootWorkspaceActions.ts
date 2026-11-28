@@ -34,6 +34,7 @@ import {
 } from "@/v4/composer/composerDraftStore.js";
 import { openFolderFromWorkspaceEntry } from "@/root/openWorkspaceFolderEntry.js";
 import { useConversationWorkspaceActions } from "@/root/useConversationWorkspaceActions.js";
+import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { notifyTaskNavigationCommitted } from "@/store/zcodeSessionStoreNavigation.js";
 import { type TabStore, type TabStoreState } from "@/store/tabStore.js";
@@ -306,6 +307,21 @@ export function useRootWorkspaceActions({
           typeof request === "string"
             ? undefined
             : (request?.hostId ?? request?.targetWorkspace?.hostId);
+        // Web 直连独立 Server 的本机宿主判据：任务的 workspaceIdentity 是
+        // remote:server:<id>:<path>，提取出的 hostId 是所连 server 自己而不是 "local" 或
+        // 其他远程主机。baseWorkspaceHostIds 由 Web 入口经 /api/server-info 设置，只含当前
+        // server 自己的 host（远控路由不经过该挂载点，列表为空，判定退化为 false）。命中时
+        // 项目归属、待发送草稿与导航都按本地语义处理，否则未归类任务报
+        // project.remote-project-required、项目任务被误走 connectHost 报
+        // remote-project.controller-only（与 useWorkspaceTaskNavigation 的
+        // isBaseWorkspaceHostIdentity 豁免同一判据）。hostId 在下方可能由 target identity
+        // 重赋值，因此保持为函数，各判定点调用时读取最新值。
+        const isLocalServerHostTarget = () =>
+          Boolean(
+            hostId &&
+            hostId !== "local" &&
+            (useRemoteWorkspaceSessionStore.getState().baseWorkspaceHostIds ?? []).includes(hostId),
+          );
         const hasExplicitProject =
           typeof request === "object" &&
           request !== null &&
@@ -347,7 +363,10 @@ export function useRootWorkspaceActions({
                     (newTaskTarget.workspaceIdentity?.trim() || newTaskTarget.workspacePath),
               )?.projectId ?? undefined)
             : (workspace.draftProjectId ?? undefined);
-          if (projectId && (!hostId || hostId === "local")) {
+          // 本机 server 下项目记录的 hostId 由仓储按 owner 身份盖章为 server 自己
+          // （remote:server:<id>），不是 "local"；放宽外层后内层复验改与当前本地 host 比较。
+          if (projectId && (!hostId || hostId === "local" || isLocalServerHostTarget())) {
+            const localProjectHostId = isLocalServerHostTarget() ? hostId : "local";
             // 软删除保留历史 project_id；把它直接继承给新任务会报 not-found 并停在旧页。
             // 只继承同 Host 的有效项目，草稿也复验；读取失败仍报错，不冒充项目已删除。
             const projects = tree?.projects ?? (await services.projectService?.readProjects());
@@ -355,14 +374,17 @@ export function useRootWorkspaceActions({
             if (
               !projects.some(
                 (project) =>
-                  project.id === projectId && project.hostId === "local" && !project.deleted,
+                  project.id === projectId &&
+                  project.hostId === localProjectHostId &&
+                  !project.deleted,
               )
             ) {
               logger.debug("[Root] 新任务不继承已删除的本地项目", { projectId });
               projectId = undefined;
             }
           }
-          if (hostId && hostId !== "local" && !projectId)
+          // 本机 server 的未归类任务 / 草稿不该被要求必须有项目。
+          if (hostId && hostId !== "local" && !projectId && !isLocalServerHostTarget())
             throw new Error("project.remote-project-required");
         }
         if (!isCurrent()) return;
@@ -377,9 +399,37 @@ export function useRootWorkspaceActions({
           return;
         }
         if (!services.projectService) throw new Error("project.service-unavailable");
+        // 本机 server 也复用待发送草稿：否则服务端每次都新 mkdir 一个草稿目录且不绑定
+        // draftId，与桌面本地「复用同一待发送草稿」不一致，数据目录会累积空目录。
+        // 草稿的分配、绑定（startDraftInWorkspace）、提交与清除（SessionPane）必须命中同一
+        // 存储键：会话页用完整 workspaceIdentity（remote:server:<id>:<path>）算 scope，其
+        // hostId 是 remote:server:<id>，这里传 undefined 会落成 "local"，键不一致导致待发送
+        // 记录永不标记/释放、reuseDraft 恒为 false。桌面本地（hostId 缺省或 "local"）不变。
+        // 分配端取哪个主机名只由「目标 tab 将带的主机名」决定，与活动 tab 带不带身份无关：
+        // 活动 tab 带 server 身份时 hostId 即该值；活动 tab 不带身份（页面刷新后恢复的标签
+        // 页、不带身份的初始 tab，恢复路径只还原 workspacePath）时 hostId 为空，但 Web 直连
+        // 下 prepareSession 仍会给目标投影 server 身份（standalone 装配的
+        // wrapProjectServiceWorkspaceIdentity），新 tab 与会话页的键带 server 主机名，分配端
+        // 不能落回 "local"。此时取 baseWorkspaceHostIds 里唯一的主机（Web 入口经
+        // /api/server-info 注册，只含当前 server 自己）；桌面本地与远控路由列表为空、
+        // /api/server-info 失败时同样为空，退化为原 undefined 行为（键 "local"）。
+        const resolvePendingDraftScopeHostId = () => {
+          if (isLocalServerHostTarget()) return hostId;
+          if (!hostId || hostId === "local") {
+            const baseHostIds = useRemoteWorkspaceSessionStore.getState().baseWorkspaceHostIds;
+            if (baseHostIds.length === 1) return baseHostIds[0];
+          }
+          return undefined;
+        };
         const pendingDraft =
-          !projectId && (!hostId || hostId === "local")
-            ? ensurePendingTaskDraft(resolveComposerScope(null, undefined, composerClientNamespace))
+          !projectId && (!hostId || hostId === "local" || isLocalServerHostTarget())
+            ? ensurePendingTaskDraft(
+                resolveComposerScope(
+                  null,
+                  resolvePendingDraftScopeHostId(),
+                  composerClientNamespace,
+                ),
+              )
             : null;
         const target = await services.projectService.prepareSession({
           ...(projectId ? { projectId } : {}),
@@ -394,7 +444,10 @@ export function useRootWorkspaceActions({
             : {}),
         });
         if (!isCurrent()) return;
-        if (hostId && hostId !== "local") {
+        // host 命中本机 server（判据见 isLocalServerHostTarget）时必须走本地 addTab，
+        // 否则会被当成远程主机去 connectHost，报 remote-project.controller-only。
+        const isLocalServerHost = isLocalServerHostTarget();
+        if (hostId && hostId !== "local" && !isLocalServerHost) {
           if (!target.workspaceIdentity || !openRemoteProjectWorkspace)
             throw new Error("project.remote-navigation-unavailable");
           await openRemoteProjectWorkspace({
@@ -407,7 +460,7 @@ export function useRootWorkspaceActions({
           });
         }
         // 目录准备成功才提交导航；失败保留当前会话和分屏。
-        if (!hostId || hostId === "local")
+        if (!hostId || hostId === "local" || isLocalServerHost)
           addTab(target.workspacePath, {
             workspacePurpose: target.projectId ? "project" : "conversation",
             ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),

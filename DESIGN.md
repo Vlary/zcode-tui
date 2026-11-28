@@ -598,7 +598,7 @@ Depth rules:
 
 ## Workspace layout
 
-Desktop and wide Web workspace content uses independent conversation, bottom terminal, and Side Pane frames. The conversation frame contains WorkspaceHeader and conversation; the optional terminal has its own frame below it, and Side Pane owns its tab bar. Frames use their own background and border, with 4px resizable gaps matching the macOS outer inset. Resize handles keep a transparent 4px hit area and show a 2px tertiary foreground (`foreground-subtlest/50`) line on hover, focus or drag. The indicator extends along the panel edge, inset by the panel radius at both ends, with rounded ends and no mask. Layout frames do not count toward content radius levels. Mobile remote control retains its single-column and drawer presentation. See [workspace independent panels](docs/design/workspace-independent-panels.md) for platform chrome and persistence boundaries.
+Desktop and wide Web workspace content uses independent conversation, bottom terminal, and Side Pane frames. The conversation frame contains WorkspaceHeader and conversation; the optional terminal has its own frame below it, and Side Pane owns its tab bar. Frames use their own background and border, with 4px resizable gaps matching the macOS outer inset. Resize handles keep a transparent 4px hit area and show a 2px tertiary foreground (`foreground-subtlest/50`) line on hover, focus or drag. The indicator extends along the panel edge, inset by the panel radius at both ends, with rounded ends and no mask. Layout frames do not count toward content radius levels. Mobile remote control retains its single-column and drawer presentation. The Web+Server main workspace reuses that same mobile shell below 768px (`isMobileLayout` in `WorkspaceShellLayout`), with the project sidebar as the home page and the Side Pane as a covering drawer; the remote-control identity is a separate prop (`isWebRemoteControlShell`), so capability branches never key off drawer layout alone. See [workspace independent panels](docs/design/workspace-independent-panels.md) for platform chrome and persistence boundaries.
 
 ## Responsive Behavior
 
@@ -622,6 +622,11 @@ Rules:
 | `xl:`          | Chat and complex content arrangements                                                                                                                                                                                                        |
 | `2xl:`         | Wide-screen reading-width caps, not ordinary page behavior                                                                                                                                                                                   |
 | `compact-web:` | Phone and narrow Web (`< 40rem` without a desktop platform class) layout corrections that must not change narrow desktop windows; CSS only, do not copy its condition into JS (see [settings narrow layout](docs/settings-narrow-layout.md)) |
+
+The single `<768px` mobile threshold (`MOBILE_COMPACT_VIEWPORT_QUERY`, exported from
+`packages/ui/src/lib/mobileTextInput.ts`) is the shared source of truth for the mobile shell, Tailwind
+`max-md:` and touch-input heuristics; do not re-declare 767px elsewhere. Input and keyboard behavior
+additionally gates on a touch viewport (`hover: none` + `pointer: coarse`), keeping layout on pure width.
 
 Start with the unprefixed layout, then add the fewest breakpoints needed. Prefer changing
 layout, `max-width`, and visibility to repeatedly switching fixed dimensions or semantic

@@ -25,6 +25,10 @@ import {
   resolveSettingsScope,
 } from "@/settings-scope/domain/scope.js";
 import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
+import {
   ensureSourceSettingsServices,
   useSourceSettingsServices,
 } from "@/store/sourceSettingsServiceStore.js";
@@ -117,6 +121,12 @@ export function useSettingsScope(params: {
 }): SettingsScopeState {
   const { workspacePath, workspaceIdentity, initialScopeKey, onFallback } = params;
   const base = useBaseWorkspaceServices();
+  // Web 直连独立 Server：活动标签的身份是所连 server 自己的本机身份键（命中 base host），对浏览器
+  // 而言它就是「本机」这台设备。不豁免时下方 activeDeviceId 恒不等于本机设备，设置页里的插件市场
+  // 入口整体失效（卡片「安装」无响应、空列表不出「浏览市场」）。远控路由下 base host 为空，语义不变。
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (store) => store.baseWorkspaceHostIds,
+  );
   const remoteUserAvailable = Boolean(useOptionalPlatform()?.requestSourceSettingsAttachment);
   const { targets, loaded: catalogLoaded } = useConfigWorkspaceTargets();
   const inputs = useRemoteDevicePresentationInputs();
@@ -220,17 +230,19 @@ export function useSettingsScope(params: {
     resolution.status === "ready" && resolution.kind === "user" && device.kind === "remote"
       ? device.sourceServerId
       : null;
-  const activeDeviceId = workspaceIdentity?.trim()
-    ? workspacePath
-      ? (getWorkspaceSourceServerId({
-          workspacePath,
-          workspaceIdentity: workspaceIdentity.trim(),
-          remoteTarget: activeTarget?.remoteTarget,
-        }) ??
-        activeTarget?.hostId ??
-        null)
-      : null
-    : "local";
+  const activeDeviceId =
+    !workspaceIdentity?.trim() ||
+    isBaseWorkspaceHostIdentity(workspaceIdentity, baseWorkspaceHostIds)
+      ? "local"
+      : workspacePath
+        ? (getWorkspaceSourceServerId({
+            workspacePath,
+            workspaceIdentity: workspaceIdentity.trim(),
+            remoteTarget: activeTarget?.remoteTarget,
+          }) ??
+          activeTarget?.hostId ??
+          null)
+        : null;
   const deviceUserKey =
     device.kind === "local"
       ? LOCAL_USER_SCOPE_KEY

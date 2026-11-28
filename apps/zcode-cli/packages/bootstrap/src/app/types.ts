@@ -914,6 +914,12 @@ export interface RunZCodeProtocolAgentOptions {
   output?: NodeJS.WritableStream;
   presentationSurface?: PresentationSurface;
   providerEndpointRoutingPort?: ProviderEndpointRoutingPort;
+  /**
+   * 进程自己拥有登录账户的凭据与账号 Provider 刷新（独立 CLI 入口形态）。
+   * 默认 false：账户配置由宿主经 `provider/updateAccountConfig` 推送，
+   * app-server 不读共享凭据库，也不注入进程内 runtime headers 端口。
+   */
+  standalone?: boolean;
   version?: string;
 }
 

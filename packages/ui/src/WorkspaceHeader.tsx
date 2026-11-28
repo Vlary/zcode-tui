@@ -86,6 +86,9 @@ export function WorkspaceHeader({
   onToggleTerminal,
   onToggleSidePane,
   toggleSidePaneShortcutLabel,
+  webBrowserControlAvailable,
+  webBrowserControlActive,
+  onToggleWebBrowserControl,
   onReloadSession,
   reloadSessionDisabled,
   reloadSessionPending,
@@ -135,6 +138,10 @@ export function WorkspaceHeader({
   onToggleBrowser: () => void;
   onToggleSidePane: () => void;
   toggleSidePaneShortcutLabel?: string;
+  /** Web Agent 浏览器控制面板直达按钮三件套（修复 B1）；available 缺省时隐藏按钮。 */
+  webBrowserControlAvailable?: boolean;
+  webBrowserControlActive?: boolean;
+  onToggleWebBrowserControl?: () => void;
   onReloadSession: (options?: {
     resumeTaskId?: string | null;
     provider?: ZCodeProvider | null;
@@ -228,6 +235,7 @@ export function WorkspaceHeader({
           activeTaskId={activeTaskId}
           user={user}
           readOnlyReason={readOnlyReason}
+          activeTaskMeta={resolvedActiveTaskMeta}
           workspaceAbsPath={workspaceAbsPath}
           workspaceIdentity={workspaceIdentity}
           remoteSessionId={remoteSessionId}
@@ -239,6 +247,9 @@ export function WorkspaceHeader({
           onToggleTerminal={onToggleTerminal}
           onToggleSidePane={onToggleSidePane}
           toggleSidePaneShortcutLabel={toggleSidePaneShortcutLabel}
+          webBrowserControlAvailable={webBrowserControlAvailable}
+          webBrowserControlActive={webBrowserControlActive}
+          onToggleWebBrowserControl={onToggleWebBrowserControl}
           simplifyForNarrowRemote={simplifyForNarrowRemote}
           hideHelpMenu={false}
           showWindowControls={usesInlineWindowControls}

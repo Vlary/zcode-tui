@@ -13,6 +13,11 @@ export function useSubagents(
   workspacePath: string | null,
   provider: ZCodeProvider,
   explicitWorkspaceIdentity?: string,
+  /**
+   * false 时不发起目录 RPC（initialize/refresh 不触达服务），返回空目录与静默状态。
+   * harness 会话的 `/` 面板不渲染子智能体分组，用它在数据面一并关掉。
+   */
+  enabled = true,
 ) {
   const { subagentsService } = useServices();
   const explicitIdentity = explicitWorkspaceIdentity?.trim() || undefined;
@@ -84,6 +89,7 @@ export function useSubagents(
     legacyContext.provider === provider;
 
   useEffect(() => {
+    if (!enabled) return;
     if (!workspacePath || !workspaceRpcEnabled) {
       // 远程 workspace 断连或 session 尚未重挂时，@ 面板会随输入框挂载预加载子智能体。
       // 这里先跳过 workspace RPC，避免 disconnected proxy 的内部错误码显示成红色子智能体提示。
@@ -99,6 +105,7 @@ export function useSubagents(
     workspaceIdentity,
     workspacePath,
     workspaceRpcEnabled,
+    enabled,
   ]);
 
   const refresh = useCallback(async () => {
@@ -143,32 +150,39 @@ export function useSubagents(
 
   return useMemo(
     () => ({
-      agents: workspaceRpcEnabled
-        ? useLegacyContext
-          ? legacyContext.agents
-          : (context?.agents ?? [])
+      agents: enabled
+        ? workspaceRpcEnabled
+          ? useLegacyContext
+            ? legacyContext.agents
+            : (context?.agents ?? [])
+          : []
         : [],
-      capability: workspaceRpcEnabled
-        ? useLegacyContext
-          ? legacyContext.capability
-          : (context?.capability ?? null)
+      capability: enabled
+        ? workspaceRpcEnabled
+          ? useLegacyContext
+            ? legacyContext.capability
+            : (context?.capability ?? null)
+          : null
         : null,
       loading:
-        workspaceRpcEnabled && workspacePath !== null
+        enabled && workspaceRpcEnabled && workspacePath !== null
           ? useLegacyContext
             ? legacyContext.loading
             : !context || context.loading
           : false,
-      error: workspaceRpcEnabled
-        ? useLegacyContext
-          ? legacyContext.error
-          : (context?.error ?? null)
+      error: enabled
+        ? workspaceRpcEnabled
+          ? useLegacyContext
+            ? legacyContext.error
+            : (context?.error ?? null)
+          : null
         : null,
       refresh,
       setEnabled,
     }),
     [
       context,
+      enabled,
       legacyContext,
       refresh,
       setEnabled,

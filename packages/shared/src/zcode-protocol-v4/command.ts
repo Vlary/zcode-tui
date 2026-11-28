@@ -352,6 +352,13 @@ export const commandPayloadSchemas = {
   switchCollaborationMode: z.object({
     mode: z.enum(["build", "edit", "plan", "yolo", "guarded"]),
   }),
+  // additive（fork，Agent Harness）：harness 会话的选项切换（模型/推理档位/速度/模式等），
+  // 经 runtime 转成 ACP `session/set_config_option`；value 只对 harness 快照里该选项的
+  // 可选值生效，其余在 runtime 拒绝。对非 harness 会话回 fault.command.notImplemented。
+  setHarnessConfigOption: z.object({
+    configId: z.string().min(1).max(128),
+    value: z.union([z.string(), z.boolean(), z.number()]),
+  }),
   setFollowupMode: z.object({ mode: z.enum(["queue", "guide"]) }),
   pauseGoal: z.object({}),
   resumeGoal: z.object({}),
@@ -417,6 +424,8 @@ export const COMMANDS_REQUIRING_BASE_REVISION: ReadonlySet<CommandType> = new Se
   "setAutoDrain",
   "switchModelConfig",
   "switchCollaborationMode",
+  // additive（fork，Agent Harness）：选项切换走同一 CAS 语义（baseRevision 防并发错位）。
+  "setHarnessConfigOption",
   "setFollowupMode",
   "pauseGoal",
   "resumeGoal",

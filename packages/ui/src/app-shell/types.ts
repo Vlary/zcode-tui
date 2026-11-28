@@ -1,6 +1,6 @@
 import type { FileManagerTarget } from "@/lib/workspaceSidePane.js";
 import type { ComposerDraftHandoff } from "@/v4/composer/composerDraftWorkspaceTransfer.js";
-import type { RefObject } from "react";
+import type { ComponentType, RefObject } from "react";
 import type {
   ZCodeProvider,
   SessionCreateSource,
@@ -205,6 +205,22 @@ export interface AppProps {
   isMacDesktop?: boolean;
   isWindowsDesktop?: boolean;
   supportsEmbeddedBrowser?: boolean;
+  /**
+   * Web（standalone server）Agent 浏览器控制面板宿主（packages/web/src/browser-control
+   * 注入）；存在即启用「web-browser-control」Side Pane tab 与其 launcher 入口。
+   */
+  webBrowserControlPane?: ComponentType<{ visible: boolean }>;
+  /**
+   * 「agent 用浏览器时自动打开面板」联动宿主（docs spec 第六轮修复 B2）；与面板宿主
+   * 成对注入（packages/web/src/main.tsx）。App 挂载并传入 reveal 回调、当前会话与面板
+   * 激活态。
+   */
+  webBrowserControlAutoReveal?: ComponentType<{
+    enabled: boolean;
+    active: boolean;
+    activeTaskId: string | null;
+    onReveal: (sessionId: string) => void;
+  }>;
 }
 
 export interface GitChangeSummary {
@@ -254,6 +270,8 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   canTaskNavForward: boolean;
   isTerminalOpen: boolean;
   isSidebarVisible: boolean;
+  /** FP2：断点 effect 在窄↔宽切换时恢复/隐藏侧栏（用户手动开关不经过它）。 */
+  setIsSidebarVisible: (visible: boolean) => void;
   isBrowserOpen: boolean;
   supportsEmbeddedBrowser: boolean;
   isGitOpen: boolean;
@@ -341,6 +359,13 @@ export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackS
   handleToggleTerminal: () => void;
   handleToggleBrowser: () => void;
   handleOpenBrowserTab: () => void;
+  /** 打开 Web（standalone server）Agent 浏览器控制面板 tab（workspace 级单例）。 */
+  handleOpenWebBrowserControl: () => void;
+  /**
+   * 切换 Web Agent 浏览器控制面板（docs spec 第六轮修复 B1/B3）：未激活时打开并激活，
+   * 已激活时收起——会话头部直达按钮的 onClick；open 语义入口（launcher/quickpick）不变。
+   */
+  handleToggleWebBrowserControl: () => void;
   handleOpenBrowserPermissionSettings: (origin: string) => void;
   handleOpenWhiteboard: () => void;
   handleOpenDeveloperTools: () => void;

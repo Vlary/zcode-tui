@@ -44,7 +44,10 @@ import {
 import { closeSessionStore, getSessionDbPath } from "./app/session-store.js";
 import { resolveMcpNodeFallbackProvider } from "./app/mcp-node-fallback.js";
 import { getCliStorageRoot, getPluginStorageRoot, getProjectMemoryRoot } from "./app/paths.js";
-import { startProcessProviderRegistryRuntime } from "./app/process-provider-registry-runtime.js";
+import {
+  startProcessProviderRegistryRuntime,
+  type ProcessProviderRegistryRuntimeOptions,
+} from "./app/process-provider-registry-runtime.js";
 import { scheduleStartupLogRetentionCleanup } from "./log-retention.js";
 import { resolveProcessProviderEndpointRoutingPort } from "./provider-endpoint-routing.js";
 import { StartupTimer, startupNow } from "./startup-logging.js";
@@ -100,6 +103,34 @@ export function applyProtocolProviderRegistry(
     providerRegistry,
     ...(configuredDefaultModelSelection ? { configuredDefaultModelSelection } : {}),
   };
+}
+
+/**
+ * `zcode acp` 等进程自有宿主：开启时进程自己拥有登录账户的凭据与账号 Provider 刷新。
+ * 只有 standalone 才向 Registry 传入 `standalone`；默认回空对象，保持宿主推送账户配置
+ * （`provider/updateAccountConfig`）的既有路径逐字不变。
+ */
+export function resolveProtocolProviderRegistryOptions(
+  options: Pick<RunZCodeProtocolAgentOptions, "standalone">,
+  reporter: Pick<
+    NonNullable<ProcessProviderRegistryRuntimeOptions["standalone"]>,
+    "onAccountInitializationError" | "onBuiltinRefreshError" | "onBuiltinRefreshResult"
+  > = {},
+): ProcessProviderRegistryRuntimeOptions {
+  if (!options.standalone) return {};
+  return { standalone: { ...reporter } };
+}
+
+/**
+ * standalone 时用进程内 runtime headers 端口覆盖调用方已填入的宿主反向 RPC 端口；
+ * `workspace-model-runtime.ts` 会先把宿主反向 RPC 端口填进 `appOptions`，再调用入口的 `createZCodeApp` 回调，
+ * 因此非 standalone（端口为 `undefined`）时必须原样返回 `options`，既不新增键，也不能覆盖调用方已经放进去的端口。
+ */
+export function applyProtocolProviderRuntimeHeadersPort(
+  options: Omit<ZCodeAppOptions, "providerRegistry">,
+  providerRuntimeHeadersPort: ZCodeAppOptions["providerRuntimeHeadersPort"],
+): Omit<ZCodeAppOptions, "providerRegistry"> {
+  return providerRuntimeHeadersPort ? { ...options, providerRuntimeHeadersPort } : options;
 }
 
 export async function runZCodeProtocolAgent(
@@ -209,10 +240,34 @@ export async function runZCodeProtocolAgent(
     );
     const runtimeEnv = options.env ?? process.env;
     options.lifecycle?.signal.throwIfAborted();
+    const providerRegistryOptions = resolveProtocolProviderRegistryOptions(options, {
+      onAccountInitializationError: (error) =>
+        logger.warn("Standalone Account Provider 初始化失败", {
+          error: error instanceof Error ? error.message : String(error),
+          event: "zcode_protocol.provider_registry.account_initialization_failed",
+          module: "bootstrap.zcode_protocol",
+        }),
+      onBuiltinRefreshError: (error) =>
+        logger.warn("ZCode Built-in 刷新失败", {
+          error: error instanceof Error ? error.message : String(error),
+          event: "zcode_protocol.provider_registry.builtin_refresh_failed",
+          module: "bootstrap.zcode_protocol",
+        }),
+      onBuiltinRefreshResult: (event) => {
+        // TTL 检查不是生产事件；成功更新才留痕，不输出 CDN URL 查询参数或内容。
+        if (event.result !== "updated") return;
+        logger.info("ZCode Built-in 已由本进程刷新", {
+          event: "zcode_protocol.provider_registry.builtin_refreshed",
+          module: "bootstrap.zcode_protocol",
+          reason: event.reason,
+          revision: event.revision,
+        });
+      },
+    });
     providerRegistryRuntime = await acquireProtocolStartupResource({
       signal: options.lifecycle?.signal,
       logger,
-      create: () => startProcessProviderRegistryRuntime(runtimeEnv),
+      create: () => startProcessProviderRegistryRuntime(runtimeEnv, providerRegistryOptions),
       disposeLate: (runtime) => runtime.dispose(),
     });
     options.lifecycle?.signal.throwIfAborted();
@@ -367,7 +422,11 @@ export async function runZCodeProtocolAgent(
       createZCodeApp: (appOptions = {}) =>
         createZCodeApp({
           ...applyProtocolProviderRegistry(
-            applyProtocolPresentationSurface(appOptions, presentationSurface),
+            applyProtocolProviderRuntimeHeadersPort(
+              applyProtocolPresentationSurface(appOptions, presentationSurface),
+              // standalone 时凭据在本进程；否则缺省，由 workspace-model-runtime 退回宿主 RPC。
+              activeProviderRegistryRuntime.providerRuntimeHeadersPort,
+            ),
             activeProviderRegistryRuntime.runtime.registryService,
             activeProviderRegistryRuntime.configuredDefaultModelSelection,
           ),

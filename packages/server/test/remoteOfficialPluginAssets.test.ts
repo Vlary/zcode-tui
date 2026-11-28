@@ -9,14 +9,17 @@ import { REMOTE_AGENT_OFFICIAL_PLUGIN_REQUIRED_RELATIVE_PATHS } from "../src/rem
 describe("remote official plugin required paths", () => {
   it("design 覆盖本地 seed 的全部必需路径（references 与磁盘一致、7 个运行时脚本、hook）", () => {
     const remote = new Set<string>(REMOTE_AGENT_OFFICIAL_PLUGIN_REQUIRED_RELATIVE_PATHS);
-    const missing = OFFICIAL_DESIGN_REQUIRED_SEED_PATHS.map((path) => `design-plugin/${path}`).filter(
-      (path) => !remote.has(path),
-    );
+    const missing = OFFICIAL_DESIGN_REQUIRED_SEED_PATHS.map(
+      (path) => `design-plugin/${path}`,
+    ).filter((path) => !remote.has(path));
     expect(missing).toEqual([]);
     const seeds: readonly string[] = OFFICIAL_DESIGN_REQUIRED_SEED_PATHS;
     // 规则文件按需读取，少登记一份只会在用到时才报错：seed 清单必须等于随包 references 目录。
     const referencesDir = fileURLToPath(
-      new URL("../../../apps/zcode-cli/packages/design-plugin/skills/design/references/", import.meta.url),
+      new URL(
+        "../../../apps/zcode-cli/packages/design-plugin/skills/design/references/",
+        import.meta.url,
+      ),
     );
     expect(seeds.filter((path) => path.startsWith("skills/design/references/")).sort()).toEqual(
       readdirSync(referencesDir)

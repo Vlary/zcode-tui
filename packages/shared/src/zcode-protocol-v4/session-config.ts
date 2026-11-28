@@ -1,5 +1,14 @@
 import { z } from "zod";
 import { modelSelectionSchema } from "../model-selection.js";
+import { harnessCommandSchema } from "./harness-commands.js";
+import { harnessConfigOptionSchema, harnessModesSchema } from "./harness-options.js";
+export { harnessCommandSchema, type HarnessCommand } from "./harness-commands.js";
+export {
+  harnessConfigOptionSchema,
+  harnessModesSchema,
+  type HarnessConfigOption,
+  type HarnessModes,
+} from "./harness-options.js";
 
 // ── config──
 export const sessionConfigStateSchema = z.object({
@@ -23,6 +32,22 @@ export const sessionConfigStateSchema = z.object({
     .object({
       toolCallId: z.string(),
       planEnabled: z.boolean(),
+    })
+    .optional(),
+  // additive（同 meta 的裁决口径）：harness 会话的外部 agent 身份，会话创建后固定。
+  // 必须带 optional 才不破坏旧快照/旧发送端的解析；由 harness runtime 在创建时写入。
+  // commands 是 harness 推送的斜杠命令目录（available_commands_update 投影）；options
+  // 与 modes 是会话选项目录（模型/推理档位/速度/模式等，session/new|load|set_config_
+  // option 与 config_option_update 投影）。快照 config 键是整体替换语义，这些键随
+  // harness 键一起被替换/清除。schema 不能是 strict：wire 帧校验经 statePatchSchema
+  // parse 本对象，未知键会被剥离。
+  harness: z
+    .object({
+      id: z.string(),
+      name: z.string().optional(),
+      commands: z.array(harnessCommandSchema).optional(),
+      options: z.array(harnessConfigOptionSchema).optional(),
+      modes: harnessModesSchema.optional(),
     })
     .optional(),
 });

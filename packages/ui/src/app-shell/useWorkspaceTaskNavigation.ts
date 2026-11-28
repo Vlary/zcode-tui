@@ -22,7 +22,11 @@ import {
   setTaskQueryCacheUnreadOverlay,
   useTaskQueryCacheStore,
 } from "@/store/taskQueryCacheStore.js";
-import { getRemoteWorkspaceSession } from "@/store/remoteWorkspaceSessionStore.js";
+import {
+  getRemoteWorkspaceSession,
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
 import { bumpTaskListMembershipVersion } from "@/v4/taskListMembershipVersion.js";
@@ -110,13 +114,18 @@ export function useWorkspaceTaskNavigation({
       // 导致“点开这个任务”却把已读状态写到另一条远端连接上。
       // 这里先激活目标 tab，再从当前激活 tab 上读取更精确的 remoteSessionId。
       // 全局搜索可返回尚未打开的目录；仅 activate 会失败并把用户留在原任务。
+      // Web 直连独立 Server：本机身份键未命中 tab 时补开带该 identity 的本地 tab
+      // （workspace-identity-unification §7）；桌面不注册 base host，仍是仅 activate。
       const workspaceResult = ensureTaskNavigationWorkspace({
         workspacePath: targetWorkspacePath,
         workspaceIdentity: targetWorkspaceIdentityHint,
         activateTabByPath,
-        addLocalWorkspaceTab: (path) => {
-          tabStoreApi.getState().addTab(path);
+        addLocalWorkspaceTab: (path, workspaceIdentity) => {
+          tabStoreApi
+            .getState()
+            .addTab(path, workspaceIdentity ? { workspaceIdentity } : undefined);
         },
+        baseWorkspaceHostIds: useRemoteWorkspaceSessionStore.getState().baseWorkspaceHostIds,
       });
       if (!workspaceResult.accepted) {
         toast(intl.formatMessage({ id: "automations.runs.openSessionFailed" }));
@@ -158,13 +167,22 @@ export function useWorkspaceTaskNavigation({
       const expectedUnreadAt =
         typeof selectedRowUnreadAt === "number" ? selectedRowUnreadAt : previousUnreadAt;
       const shouldClearUnread = typeof expectedUnreadAt === "number";
-      const isRemoteWorkspace = Boolean(
-        targetWorkspaceIdentity ||
-        (activeTab &&
-          isWorkspaceTab(activeTab) &&
-          activeWorkspaceTabMatchesTarget &&
-          (activeTab.remoteSessionId || activeTab.remoteTarget)),
+      // Web 直连独立 Server：targetWorkspaceIdentity 只是 base 直连宿主的本机身份键
+      // （remote:server:<id>:<path>），不代表待连接的远程 attachment；豁免后走本地
+      // base services 持久化清除未读。桌面不注册 base host，恒 false，维持原 fail-closed。
+      const isBaseHostTarget = isBaseWorkspaceHostIdentity(
+        targetWorkspaceIdentity,
+        useRemoteWorkspaceSessionStore.getState().baseWorkspaceHostIds,
       );
+      const isRemoteWorkspace =
+        !isBaseHostTarget &&
+        Boolean(
+          targetWorkspaceIdentity ||
+          (activeTab &&
+            isWorkspaceTab(activeTab) &&
+            activeWorkspaceTabMatchesTarget &&
+            (activeTab.remoteSessionId || activeTab.remoteTarget)),
+        );
 
       if (shouldClearUnread) {
         // unread 之前只在 useTaskRestore 的 resumeTask 后持久化清除。
@@ -297,10 +315,20 @@ export function useWorkspaceTaskNavigation({
             );
           const remoteSessionId =
             targetTab && isWorkspaceTab(targetTab) ? targetTab.remoteSessionId : undefined;
-          const remote = Boolean(
-            entry.workspaceIdentity ||
-            (targetTab && isWorkspaceTab(targetTab) && targetTab.remoteTarget),
+          // 与 handleSelectTask 同一豁免：Web 直连独立 Server 的 entry workspaceIdentity
+          // 是 base 直连宿主的本机身份键，不是待重建的远程 attachment；豁免后走本地
+          // base services 查询，下方的按 identity 补开本地 tab 逻辑才可达。
+          // 桌面不注册 base host，恒 false，维持上游 fail-closed。
+          const isBaseHostTarget = isBaseWorkspaceHostIdentity(
+            entry.workspaceIdentity,
+            useRemoteWorkspaceSessionStore.getState().baseWorkspaceHostIds,
           );
+          const remote =
+            !isBaseHostTarget &&
+            Boolean(
+              entry.workspaceIdentity ||
+              (targetTab && isWorkspaceTab(targetTab) && targetTab.remoteTarget),
+            );
           const services = remoteSessionId
             ? getRemoteWorkspaceSession(remoteSessionId)?.services
             : remote
@@ -339,13 +367,18 @@ export function useWorkspaceTaskNavigation({
             toast(intl.formatMessage({ id: "taskList.switchBlockedByModelRestart" }));
             return;
           }
+          // 与 handleSelectTask 同一入口语义：Web 直连独立 Server 上按 identity 补开本地 tab，
+          // 桌面 / 远控不传 baseWorkspaceHostIds，维持上游 fail-closed。
           const workspace = ensureTaskNavigationWorkspace({
             workspacePath: entry.workspacePath,
             workspaceIdentity: entry.workspaceIdentity,
             activateTabByPath,
-            addLocalWorkspaceTab: (path) => {
-              tabStoreApi.getState().addTab(path);
+            addLocalWorkspaceTab: (path, workspaceIdentity) => {
+              tabStoreApi
+                .getState()
+                .addTab(path, workspaceIdentity ? { workspaceIdentity } : undefined);
             },
+            baseWorkspaceHostIds: useRemoteWorkspaceSessionStore.getState().baseWorkspaceHostIds,
           });
           if (!workspace.accepted) throw new Error("Navigation target is disconnected");
           // 与侧栏选择共用工作台 owner，避免只改 shell activeTaskId 而分屏仍显示原会话。

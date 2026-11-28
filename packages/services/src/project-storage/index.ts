@@ -32,13 +32,22 @@ export type {
   ProjectStorageContract,
 } from "#src/project-storage/contract.js";
 export type { ProjectDataRepositoryContract } from "#src/project-storage/purge/contract.js";
+// 远端限制判定经 public entrypoint 复用：project 服务层（route/prepareSession）与本模块的
+// 断言必须同源，否则同一请求在两层出现本地/远端语义割裂（Web 直连新建任务被拒的根因）。
+export {
+  assertRemoteProjectRoots,
+  assertRemoteTaskDirectories,
+  isLocalHostRequest,
+  type HostOwnerScope,
+} from "#src/project-storage/remote-policy.js";
 
 /** 彻底删除项目数据的行操作；与 repository() 同一 Host 范围（规格见 purge/contract.ts）。 */
 export function createProjectDataRepository(
   db: DatabaseSync,
   hostId?: string,
+  ownerScope?: import("#src/project-storage/remote-policy.js").HostOwnerScope,
 ): ProjectDataRepositoryContract {
-  return new ProjectRepository(db, hostId);
+  return new ProjectRepository(db, hostId, ownerScope);
 }
 export const projectStorage: ProjectStorageContract = {
   migrate: async (db, context) => {
@@ -111,5 +120,5 @@ export const projectStorage: ProjectStorageContract = {
     return result;
   },
   admitTaskIdentity,
-  repository: (db, hostId) => new ProjectRepository(db, hostId),
+  repository: (db, hostId, ownerScope) => new ProjectRepository(db, hostId, ownerScope),
 };

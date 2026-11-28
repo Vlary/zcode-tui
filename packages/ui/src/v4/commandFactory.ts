@@ -8,7 +8,7 @@ import {
   type CommandPayloadMap,
   type CommandType,
 } from "@zcode/shared/zcode-protocol-v4";
-import { uuidv7 } from "@zcode/shared";
+import { createLocalId, uuidv7 } from "@zcode/shared";
 export { uuidv7 } from "@zcode/shared";
 
 const CLIENT_ID_STORAGE_KEY = "zcode-v4-client-id:v1";
@@ -85,6 +85,12 @@ export interface CreateCommandEnvelopeInput<T extends CommandType> {
   sessionId: string | null;
   baseRevision?: number;
   baseLogEpoch?: string;
+  /**
+   * 复用既有 commandId（重发幂等）：传输错误后「请求可能已到服务端、应答没回来」的
+   * 重发场景，复用同一 commandId 会命中服务端按 (sessionId, commandId) 的去重缓存，
+   * 不会创建第二个任务（如 harness 草稿首发的重发）。
+   */
+  commandId?: string;
 }
 
 /** 构造命令信封；CAS 命令缺 baseRevision 直接抛（客户端编程错误就地暴露）。 */
@@ -106,11 +112,11 @@ export function createCommandEnvelope<T extends CommandType>(
           ...input.payload,
           sessionId:
             (input.payload as CommandPayloadMap["createSession"]).sessionId ??
-            `sess_${crypto.randomUUID()}`,
+            `sess_${createLocalId()}`,
         }
       : input.payload;
   return {
-    commandId: uuidv7(),
+    commandId: input.commandId ?? uuidv7(),
     clientId: getV4ClientId(),
     sessionId: input.sessionId,
     ...(input.baseRevision !== undefined ? { baseRevision: input.baseRevision } : {}),

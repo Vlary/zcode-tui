@@ -142,7 +142,14 @@ export function ProjectCreation({
   };
   const saved = async (project: VirtualProject) => {
     if (!active.current) return;
-    if (project.hostId !== "local") {
+    // 目录远程 Host = 已登记的设备/连接；Web 直连独立 Server 时保存结果带 server 身份，
+    // 但那不是目录远程 Host：既不能登记远程入口（Server 侧 controller 关闭），也不能按
+    // 远程身份导航（与侧栏点击非目录项目的路径一致，省略 hostId）。
+    const isDirectoryHostProject =
+      project.hostId !== "local" &&
+      (directory.hosts.some((host) => host.id === project.hostId) ||
+        devices.some((device) => device.id === project.hostId));
+    if (isDirectoryHostProject) {
       const host = admittedHosts.current.get(project.hostId);
       if (!host) throw new Error("remote-project.host-removed");
       await remoteService.addEntry({
@@ -173,7 +180,8 @@ export function ProjectCreation({
       });
       onCreateTask({
         projectId: project.id,
-        hostId: project.hostId,
+        // 本机与 Server 自有存储不携带 hostId；携带会触发远端 workspace 导航分支。
+        ...(isDirectoryHostProject ? { hostId: project.hostId } : {}),
         taskGroupId: draft.draftTaskGroupId ?? null,
         initialComposerDraft: captureV4ComposerDraftHandoff(
           workspacePath,

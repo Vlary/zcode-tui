@@ -171,6 +171,8 @@ export interface WorkspaceZCodeUIState {
    * 每次 startDraft 重置为关闭，不记住上次的选择。
    */
   draftWorktree?: { ref: string | null } | null;
+  /** 未提交草稿选择的 Agent Harness（null/undefined = ZCode 本体）；每次 startDraft 重置为 ZCode。 */
+  draftHarnessId?: string | null;
   /** 当前 workspace 主区展示的 worktree 创建记录；记录本身只在 Host（§6.2）。 */
   draftWorktreeCreationId?: string | null;
   /**
@@ -281,6 +283,12 @@ export interface ZCodeSessionStoreState {
   setDraftWorktree: (
     workspacePath: string,
     worktree: { ref: string | null } | null,
+    workspaceIdentity?: string,
+  ) => void;
+  /** 记录未提交草稿选择的 Agent Harness；null 表示交回 ZCode 本体。 */
+  setDraftHarness: (
+    workspacePath: string,
+    harnessId: string | null,
     workspaceIdentity?: string,
   ) => void;
   /** 记录 worktree 创建成功后的交接（§3.3）。 */

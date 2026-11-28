@@ -64,6 +64,8 @@ export interface WorkspaceHeaderActionSectionProps {
   activeTaskId?: string | null;
   user?: UserInfo | null;
   readOnlyReason?: string;
+  /** 当前任务的任务元数据（分享入口等按身份裁剪的按钮需要 harness 标记）。 */
+  activeTaskMeta?: ZCodeTaskMeta | null;
   workspaceAbsPath: string;
   workspaceIdentity?: string;
   remoteSessionId?: string;
@@ -75,6 +77,13 @@ export interface WorkspaceHeaderActionSectionProps {
   onToggleTerminal: () => void;
   onToggleSidePane: () => void;
   toggleSidePaneShortcutLabel?: string;
+  /**
+   * Web（standalone server）Agent 浏览器控制面板直达按钮（docs spec 第六轮修复 B1）：
+   * 三件套齐备才渲染（available=false 时隐藏，桌面壳不传）；active 用于高亮与 toggle。
+   */
+  webBrowserControlAvailable?: boolean;
+  webBrowserControlActive?: boolean;
+  onToggleWebBrowserControl?: () => void;
   onSelectedEditorChange?: (editor: EditorInfo | null) => void;
   simplifyForNarrowRemote?: boolean;
   hideHelpMenu?: boolean;

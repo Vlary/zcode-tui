@@ -7,7 +7,7 @@ import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 import { useSessionRuntimeRestart } from "@/app-shell/useWorkspaceSessionReload.js";
 import { isRequestVerificationConfigNetworkError } from "@/request-security-edition/errors.js";
 import { useShallow } from "zustand/react/shallow";
-import { remoteHostIdFromWorkspaceIdentity } from "@zcode/shared";
+import { remoteHostIdFromWorkspaceIdentity, uuidv7 } from "@zcode/shared";
 import { useRemoteConversationAvailable } from "@/v4/RemoteConversationAvailability.js";
 import {
   createRemoteWorkspaceDisconnectedError,
@@ -99,6 +99,7 @@ import { useOptionalPlatform } from "@/hooks/usePlatform.js";
 import { browserGlobalNoticeStore } from "@/global-notice/globalNoticeStore.js";
 import {
   HIGHSPEED_SEND_WAIT_BUDGET_MS,
+  buildHighspeedRuntimeOverride,
   prepareHighspeedSendContext,
   readRegularTpsWithinSendBudget,
   resolveHighspeedPrepareSelection,
@@ -181,6 +182,14 @@ import {
 import { resolveDraftModelMigrationNoticeText } from "@/v4/composer/draftModelMigration.js";
 import type { ModelSelectionSource } from "@/v4/composer/V4ComposerToolbar.js";
 import { formatModelChangeLabel } from "@/v4/composer/modelTriggerDisplay.js";
+import {
+  HARNESS_COMMAND_REJECTED_CODE,
+  harnessAuthHintLines,
+  harnessRejectedError,
+  isHarnessRejectedError,
+  isHarnessTurnFailureCode,
+} from "@/v4/composer/harnessCommandError.js";
+import { useAgentHarnessList } from "@/v4/composer/useAgentHarnessList.js";
 import { resolveAppFollowupMode } from "@/v4/composer/followupModeSettings.js";
 import {
   createComposerSubmissionConfig,
@@ -193,6 +202,10 @@ import { useDraftRuntimeRebuildGate } from "@/v4/composer/useDraftRuntimeRebuild
 import { useDraftModelReadinessGate } from "@/v4/composer/useDraftModelReadinessGate.js";
 import { useSettings } from "@/hooks/useSettingService.js";
 import { useZCodeStoreWithDefault } from "@/store/StoreProvider.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import {
   DEFAULT_CONVERSATION_SHARE_ACCESS_MODE,
@@ -301,6 +314,12 @@ import {
 } from "@/v4/pluginReferenceIconProjection.js";
 import { shouldResyncForStaleAuthority } from "@/v4/staleAuthorityRecovery.js";
 import { createCommandEnvelope } from "@/v4/commandFactory.js";
+import {
+  resolveHarnessFirstSendCommandId,
+  settleHarnessFirstSendRecord,
+  isHarnessFirstSendAccepted,
+  type HarnessFirstSendRecord,
+} from "@/v4/composer/harnessDraftFirstSend.js";
 import { ForkDestinationContext, useTaskWorktreePlacement } from "@/managed-worktrees/index.js";
 import { useWorktreeSupport } from "@/managed-worktrees/index.js";
 import { useSelectionCommentSupport } from "@/selection-comment/index.js";
@@ -352,7 +371,7 @@ import { isProviderNotReadyError } from "@/lib/chatPrepareError.js";
 import { useOptionalCodingPlanUpgradeDialog } from "@/settings/CodingPlanUpgradeDialogProvider.js";
 import { setPendingSettingsSectionIntent } from "@/lib/settingsNavigation.js";
 import { useOptionalTabStore } from "@/store/TabStoreProvider.js";
-import { useIsMobileTextInputViewport } from "@/lib/mobileTextInput.js";
+import { useIsMobileCompactViewport, useIsMobileTextInputViewport } from "@/lib/mobileTextInput.js";
 import type {
   OpenPlanDetailSideTabRequest,
   OpenScopedPlanDetailSideTabRequest,
@@ -412,6 +431,12 @@ export interface SessionPaneProps {
   workspacePath: string;
   workspaceIdentity?: string;
   remoteSessionId?: string | null;
+  /**
+   * 当前激活任务的 harness 元数据（任务行身份，fork additive）：导航到 harness 会话后、
+   * 快照到达前的窗口期用它提前判定 harness 会话（选区旁聊、插件 UI 等入口不闪现）；
+   * 快照 config.harness 仍是权威判据。ZCode 任务没有 harness 字段，宿主恒传 null。
+   */
+  activeTaskHarness?: { id: string; name?: string } | null;
   /** Prompt 模板埋点当前仅覆盖 Desktop；Web / 手机远控保留 UI 行为但不触发该事件。 */
   isDesktop?: boolean;
   compactForRemoteControl?: boolean;
@@ -661,6 +686,7 @@ export function SessionPane({
   workspacePath,
   workspaceIdentity,
   remoteSessionId,
+  activeTaskHarness = null,
   isDesktop = false,
   compactForRemoteControl = false,
   provider,
@@ -736,6 +762,12 @@ export function SessionPane({
   const draftWorktreeEnabled = useZCodeSessionStore((store) =>
     Boolean(store.getWorkspaceState(workspacePath, workspaceIdentity).draftWorktree),
   );
+  const draftHarnessId = useZCodeSessionStore((store) =>
+    sessionId === null
+      ? (store.getWorkspaceState(workspacePath, workspaceIdentity).draftHarnessId ?? null)
+      : null,
+  );
+  const setDraftHarness = useZCodeSessionStore((state) => state.setDraftHarness);
   const viewWorktreeCreation = useZCodeSessionStore((state) => state.viewWorktreeCreation);
   // worktree 被删除后，任务按"工作区目录失效"规则只读（docs/git/worktree.md §3.12）。
   const {
@@ -839,6 +871,17 @@ export function SessionPane({
       (!state.lifecycle || state.lifecycle.state === "ready") &&
       snapshot?.sessionId === sessionId &&
       (!snapshot.runtimeInitialization || snapshot.runtimeInitialization.status === "ready"));
+  // Agent Harness 会话：草稿看 store 里的选择；会话创建后看快照 config.harness（之后固定）；
+  // 快照到达前的窗口期用任务元数据（activeTaskHarness）提前判定，入口不短暂露出。
+  const isHarnessDraft = sessionId === null && draftHarnessId !== null;
+  const isHarnessSession =
+    isHarnessDraft || Boolean(snapshot?.config.harness) || Boolean(activeTaskHarness);
+  // harness 列表（含最近握手 authMethods）：失败横幅下方登录指引的数据面。只在
+  // harness 会话/草稿启用——非 harness 部署里 SessionPane 有五处挂载，恒开的轮询
+  // （unavailable 每 30 秒重试）是纯浪费（hook 文件头：没用到 harness 的界面零变化）。
+  const { harnesses: agentHarnessListEntries } = useAgentHarnessList({
+    enabled: isHarnessSession,
+  });
   const newlyCreatedSessionIdRef = useRef<string | null>(null);
   const shareDraft = useConversationShareSelectionStore((storeState) =>
     sessionId ? storeState.drafts[sessionId] : undefined,
@@ -1274,6 +1317,8 @@ export function SessionPane({
     ? readOnlyDropTargetController
     : dropTargetController;
   const isMobileTextInputViewport = useIsMobileTextInputViewport();
+  // FP5：min-w-0/紧凑空态是纯宽度布局行为——主界面 Web 窄视口与远控 compact 同权。
+  const isMobileCompactViewport = useIsMobileCompactViewport();
 
   // 稳定回调读取的最新值经 ref 透传，避免回调依赖高频变化的 snapshot/文本。
   const snapshotRef = useRef<ConversationSnapshot | null>(snapshot);
@@ -1341,6 +1386,12 @@ export function SessionPane({
     () => selectHighspeed(sessionId),
   );
   const [highspeedAutoShareClock, refreshHighspeedAutoShareClock] = useState(0);
+  // harness 草稿首发的重发幂等记录（文本/harness/工作区作用域）。规则：只有传输错误
+  //（dispatchCommand 抛出、没拿到 ACK）才保留；拿到任何已落定 ACK 都清空（失败 ACK
+  // 原样重放不再执行，保留会堵死「登录后重试」）；文本/harness/作用域变化换新 id。
+  // 不随草稿重置清理：导航离开再回来同文本同 harness 时，第一次若已成功则复用会导航
+  // 到那个任务，没到服务端则重发正常创建。
+  const harnessDraftFirstSendRef = useRef<HarnessFirstSendRecord | null>(null);
   const dispatchCommandRef = useRef<
     | ((
         type: CommandType,
@@ -1859,13 +1910,22 @@ export function SessionPane({
     provider,
     sessionId,
     modelSelectionService,
+    harnessSelected: isHarnessDraft,
   });
 
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (store) => store.baseWorkspaceHostIds,
+  );
   // 冷恢复可能先连上远端、后恢复项目归属；此时预热会发出缺 projectId 的创建并反复失败。
   // 直接使用草稿 owner 的归属作为创建前置，选择项目后自然恢复；正式会话和本地未归类不受限。
+  // Web 直连独立 Server 的 workspaceIdentity 是 server 自己的本机身份键
+  // （remote:server:<id>:<path>），形态上远程、实际就是所连宿主，未归类草稿等同于本地未归类；
+  // 不豁免时发送与预热会被这条前置永久挡住。base host 未注册时（真·远程 workspace、
+  // /api/server-info 失败的降级会话）判据为 false，保持原语义。
   const draftProjectReady =
     sessionId !== null ||
     !isRemoteWorkspaceIdentity(workspaceIdentity ?? "") ||
+    isBaseWorkspaceHostIdentity(workspaceIdentity, baseWorkspaceHostIds) ||
     Boolean(composerProjectId);
   const draftAgentStartupAllowed =
     providerAgentStartupAllowed && remoteAvailable && draftProjectReady;
@@ -2052,8 +2112,9 @@ export function SessionPane({
     [draftConfigRef, modelSelectionView],
   );
   const composerSubmissionReady = useMemo(
-    () => createComposerSubmissionConfig(draftConfig, modelSelectionView) !== null,
-    [draftConfig, modelSelectionView],
+    () =>
+      isHarnessSession || createComposerSubmissionConfig(draftConfig, modelSelectionView) !== null,
+    [isHarnessSession, draftConfig, modelSelectionView],
   );
   // 会话常驻模型已不在 Registry（套餐到期 / 切账号）时，View 只给出 selectionIssue、draftConfig 没有模型，
   // 提交门禁会静默禁用发送；这里把同一个 selectionIssue 派生成一条可关闭的横幅，告诉用户去重选模型。
@@ -2062,14 +2123,17 @@ export function SessionPane({
   );
   const sessionModelUnavailable = useMemo(
     () =>
-      resolveSessionModelUnavailable({
-        sessionId,
-        // composerDraft.modelSelection 是会话原选择，也是 modelSelectionRead 的解析输入；
-        // draftConfig.modelSelection 是解析结果，失效时已经为空，不能用来标识是哪一个选择失效。
-        modelSelection: composerDraft.modelSelection,
-        modelSelectionState: modelSelectionRead.state,
-      }),
-    [composerDraft.modelSelection, modelSelectionRead.state, sessionId],
+      // harness 会话没有 ZCode 模型目录语义，不存在「模型失效」横幅。
+      isHarnessSession
+        ? null
+        : resolveSessionModelUnavailable({
+            sessionId,
+            // composerDraft.modelSelection 是会话原选择，也是 modelSelectionRead 的解析输入；
+            // draftConfig.modelSelection 是解析结果，失效时已经为空，不能用来标识是哪一个选择失效。
+            modelSelection: composerDraft.modelSelection,
+            modelSelectionState: modelSelectionRead.state,
+          }),
+    [isHarnessSession, composerDraft.modelSelection, modelSelectionRead.state, sessionId],
   );
   const codingPlanUpgradeDialog = useOptionalCodingPlanUpgradeDialog();
   const openSettingsTab = useOptionalTabStore((state) => state.openSettingsTab);
@@ -2191,6 +2255,20 @@ export function SessionPane({
       workspacePath,
     ],
   );
+  // 「智能体」切换器只作用于未提交草稿；会话创建后 harness 固定，回调不再生效。
+  const handleSelectDraftHarness = useCallback(
+    (harnessId: string | null) => {
+      if (sessionId !== null) return;
+      // worktree 草稿的会话要等 worktree 建好后由 Host 创建，harness 草稿直接在当前工作区创建：
+      // 两者叠加会让 harness 悄悄忽略 worktree（外部 agent 在主工作区执行），所以互斥。
+      if (harnessId !== null && draftWorktreeEnabled) {
+        toast(intl.formatMessage({ id: "chat.harness.worktreeConflict" }));
+        return;
+      }
+      setDraftHarness(workspacePath, harnessId, workspaceIdentity);
+    },
+    [sessionId, draftWorktreeEnabled, setDraftHarness, workspaceIdentity, workspacePath, intl],
+  );
   const { settings: sharedSettings } = useSettings();
   const readPlanIdentitySnapshot = usePlanIdentitySnapshot(
     sharedSettings?.providerFamilyDomain,
@@ -2267,6 +2345,8 @@ export function SessionPane({
       recentSubmissionOverride?: ComposerSubmissionConfig | null,
       creationTaskGroupId?: string | null,
       submittedDraftText?: string,
+      /** 重发幂等：复用既有 commandId 命中服务端去重（harness 草稿首发重发）。 */
+      pinnedCommandId?: string,
     ): Promise<CommandAck> => {
       // 离线点击/快捷键不得进入 accepted 命令恢复账本，更不能在重连后自动发送。
       if (!remoteAvailable) throw createRemoteWorkspaceDisconnectedError();
@@ -2302,6 +2382,7 @@ export function SessionPane({
         payload: payload as never,
         ...(baseRevision !== undefined ? { baseRevision } : {}),
         ...(baseLogEpoch ? { baseLogEpoch } : {}),
+        ...(pinnedCommandId !== undefined ? { commandId: pinnedCommandId } : {}),
       });
       onEnvelopeCreated?.(envelope);
       const projectId =
@@ -3027,6 +3108,7 @@ export function SessionPane({
       !sessionId ||
       readOnly ||
       selectionSideChat ||
+      isHarnessSession ||
       isMobileTextInputViewport ||
       !onOpenSelectionSideChat
     ) {
@@ -3047,6 +3129,7 @@ export function SessionPane({
     selectionSideActionBlocked,
     focused,
     handleOpenSelectionSideConversation,
+    isHarnessSession,
     isMobileTextInputViewport,
     onOpenSelectionSideChat,
     readOnly,
@@ -3225,7 +3308,9 @@ export function SessionPane({
 
   // 动态工作流灰度快照：只读 store，
   // 取数在 Root 里做一次。未就绪时 enabled 为 false，按未命中处理。
-  const { enabled: dynamicWorkflowEnabled } = useDynamicWorkflowAvailability();
+  // harness 会话的运行由外部 agent 驱动，没有 ZCode 工作流实例，Resume/Amend/Save 一并收走。
+  const { enabled: dynamicWorkflowAvailabilityEnabled } = useDynamicWorkflowAvailability();
+  const dynamicWorkflowEnabled = dynamicWorkflowAvailabilityEnabled && !isHarnessSession;
 
   // resumeWorkflowRun：工具卡页脚的 Resume。与详情页
   // 同一条 v4 命令，不携 baseRevision；`name` 喂恢复后完成通知的主题。
@@ -3414,8 +3499,13 @@ export function SessionPane({
   // 对外绑定语义不变（shell activeTaskId 仍 null），预热会话只是 pane 内部 effective 订阅目标。
   const { binding: prewarmBinding, waitForSession: waitForDraftSession } = useDraftSessionPrewarm({
     // worktree 草稿不预热：会话要等 worktree 建好后由 Host 创建，cwd 一次确定（§3.2）。
+    // harness 草稿不预热：会话由首发时的 createSession 直接创建。
     enabled:
-      sessionId === null && draftAgentStartupAllowed && !recoveringDraft && !draftWorktreeEnabled,
+      sessionId === null &&
+      draftAgentStartupAllowed &&
+      !recoveringDraft &&
+      !draftWorktreeEnabled &&
+      draftHarnessId === null,
     workspaceKey,
     paneId,
     invalidationVersion: draftRuntimeInvalidationVersion,
@@ -3516,7 +3606,9 @@ export function SessionPane({
       paneId !== V4_PRIMARY_PANE_ID ||
       !focused ||
       sessionId !== null ||
-      readOnly
+      readOnly ||
+      // harness 会话不挂 ZCode 插件 UI：打开请求到达也不消费（保持 pending 让发起方超时回收）。
+      isHarnessSession
     )
       return;
     const store = useZCodeSessionStore.getState();
@@ -3548,6 +3640,7 @@ export function SessionPane({
     focused,
     sessionId,
     readOnly,
+    isHarnessSession,
     workspacePath,
     workspaceIdentity,
     draftRuntimeInvalidationVersion,
@@ -4018,6 +4111,82 @@ export function SessionPane({
         return "blocked" as const;
       }
 
+      if (isHarnessDraft && draftHarnessId) {
+        // harness 草稿首发：不预热 ZCode 会话，直接创建交给 harness 的会话，首条消息随 firstInput 一起发出。
+        // 与 worktree 草稿互斥（见 handleSelectDraftHarness）：先选 harness 后开 worktree 的形态在发送前拦下。
+        if (draftWorktreeEnabled) {
+          toast(intl.formatMessage({ id: "chat.harness.worktreeConflict" }));
+          return "blocked" as const;
+        }
+        if (
+          readyAttachments.length > 0 ||
+          options?.conversationQuotes ||
+          sharedContextRefs?.length
+        ) {
+          toast(intl.formatMessage({ id: "chat.harness.attachmentsUnsupported" }));
+          return "blocked" as const;
+        }
+        // 不消费 ZCode 的 slash 命令：文本原样交给 harness（它有自己的命令）。
+        // 重发幂等：传输错误后同文本再点发送复用同一 commandId（服务端按
+        // (sessionId=null, commandId) 去重，duplicate 不会创建第二个任务）。
+        const resolved = resolveHarnessFirstSendCommandId(
+          harnessDraftFirstSendRef.current,
+          { text, harnessId: draftHarnessId, scope: workspaceKey },
+          () => uuidv7(),
+        );
+        harnessDraftFirstSendRef.current = resolved.next;
+        const ack = await dispatchCommand(
+          "createSession",
+          {
+            workspaceId: workspaceKey,
+            firstInput: { text },
+            config: { harness: { id: draftHarnessId } },
+          },
+          null,
+          undefined,
+          undefined,
+          options?.telemetrySeed,
+          undefined,
+          (envelope) => {
+            if (envelope.type === "createSession") options?.onCommandCreated?.(envelope.commandId);
+          },
+          undefined,
+          createSourceAtSend,
+          null,
+          taskGroupIdAtSend,
+          text,
+          resolved.commandId,
+        );
+        // 结算重发记录：拿到任何已落定 ACK（含 failed）都清空——服务端对已落定的
+        // 失败原样重放不再执行，保留会让「登录后重试」「请重试」失效。只有传输错误
+        // （dispatchCommand 抛出、没拿到 ACK）才保留记录（await 抛出时走不到这里）。
+        harnessDraftFirstSendRef.current = settleHarnessFirstSendRecord(
+          harnessDraftFirstSendRef.current,
+          { kind: "ack", status: ack.status },
+        );
+        if (!isHarnessFirstSendAccepted(ack.status) || ack.result?.type !== "createSession") {
+          // 失败时抛错：Composer 的提交事务会恢复正文，服务端拒绝原因随错误带出
+          // （message 是服务端写给人看的说明，reasonCode 只是机器码）；带标记让横幅直接显示原话。
+          // 被拒的错误带上「是哪个智能体」（草稿态没有 harness 列表，用所选 id）。
+          const reason = ack.message ?? ack.reasonCode ?? "createSession 被拒绝";
+          throw harnessRejectedError(
+            intl.formatMessage(
+              { id: "chat.harness.rejectedWithAgent" },
+              { agent: draftHarnessId, reason },
+            ),
+          );
+        }
+        // 草稿选择不在发送路径里清：导航要等任务行出现（commitCreatedTask），期间若先清掉，
+        // 草稿会瞬间回到 ZCode 模式并触发预热。下一次 startDraft 会重置它。
+        await handleDraftSessionCreated(
+          ack.result.sessionId,
+          createSourceAtSend,
+          ack.commandId,
+          taskGroupIdAtSend,
+        );
+        return "sent" as const;
+      }
+
       const selectionSideSlashCommand =
         sessionId &&
         appSlashCommands?.some((command) => command.value === "side" || command.value === "btw")
@@ -4046,7 +4215,7 @@ export function SessionPane({
         toast(intl.formatMessage({ id: "chat.goal.planModeBlocked" }));
         return "blocked" as const;
       }
-      if (!submission) {
+      if (!submission && !isHarnessSession) {
         logger.warn("[v4-pane] Submission 缺少完整模型或模式配置");
         return "blocked" as const;
       }
@@ -4061,13 +4230,15 @@ export function SessionPane({
         return "confirmationRequired" as const;
       }
       // slash 命令优先：已有 session 直接消费；draft 首发 /goal 复用同一个预热会话。
-      if (slashCommand === null || slashCommand.kind === "sendGoalCommand") {
-        const original = submission.modelSelection;
+      // harness 会话不推荐 Plan（模型选择是 ZCode 专属概念）。
+      if (!isHarnessSession && (slashCommand === null || slashCommand.kind === "sendGoalCommand")) {
+        const original = submission!.modelSelection;
         const chosen = await recommendStartPlan(original);
         if (!chosen) return "blocked" as const;
         if (chosen !== original) {
           onAcceptedSelection = captureAcceptedModelSelection(chosen, original);
-          submission = { ...submission, modelSelection: chosen };
+          // 分支条件排除了 harness 会话，Submission 由上方门禁保证非空。
+          submission = { ...submission!, modelSelection: chosen };
         }
       }
       // worktree 草稿的首发由 Host 编排：先建 worktree，再在项目 workspace 下创建会话并发送首条消息
@@ -4095,9 +4266,10 @@ export function SessionPane({
             firstInput: {
               text,
               ...(readyAttachments.length > 0 ? { attachments: readyAttachments } : {}),
-              modelSelection: submission.modelSelection,
-              mode: submission.mode,
-              planEnabled: submission.planEnabled,
+              // worktree 草稿不与 harness 草稿叠加：harness 首发在上方已提前返回，这里必有 Submission。
+              modelSelection: submission!.modelSelection,
+              mode: submission!.mode,
+              planEnabled: submission!.planEnabled,
             },
           } as never,
         });
@@ -4125,14 +4297,16 @@ export function SessionPane({
       }
       // slash 命令优先：已有 session 直接消费；draft 首发 /goal 先建空会话再发命令。
       // 携带附件或网页元素上下文时不消费为 v4 原生命令（compact/goal 等无附件语义），随 sendText 直发。
-      if (sessionId && slashCommand) {
+      // harness 会话不消费 ZCode 的 slash 命令：文本原样交给外部 agent（它有自己的命令）。
+      if (sessionId && slashCommand && !isHarnessSession) {
         const consumed = await dispatchSlashCommand(
           slashCommand,
           sessionId,
           snapshotRef.current?.revision,
           heldQueueDisposition,
           expectedHeldQueueItemIds,
-          submission,
+          // 分支条件排除了 harness 会话，Submission 由上方门禁保证非空。
+          submission ?? undefined,
         );
         if (consumed === "confirmationRequired") return consumed;
         if (consumed) {
@@ -4158,7 +4332,8 @@ export function SessionPane({
             undefined,
             heldQueueDisposition,
             expectedHeldQueueItemIds,
-            submission,
+            // harness 草稿首发在上方已提前返回；此处仅 ZCode 草稿可达。
+            submission ?? undefined,
           );
           return;
         }
@@ -4178,7 +4353,8 @@ export function SessionPane({
           0,
           heldQueueDisposition,
           expectedHeldQueueItemIds,
-          submission,
+          // harness 草稿首发在上方已提前返回；此处仅 ZCode 草稿可达。
+          submission ?? undefined,
           (messageId) => reportDraftCreated(targetSessionId, createSourceAtSend, messageId),
         );
         if (consumed === "confirmationRequired") return consumed;
@@ -4196,16 +4372,19 @@ export function SessionPane({
       // admission 写出后的失败或 transport error 不能证明 CLI 没有执行；保留原 binding
       // 的 pending 生命周期，交给 Composer 保留输入，禁止自动换会话/command 重发。
       // 附件 ref 已在 composer 预传状态机中收口。
-      const highspeed = await prepareHighspeedSendContext(
-        targetSessionId,
-        prepareHighspeedTurn,
-        submission.modelSelection,
-      );
+      // harness 会话不参与 Highspeed：没有 ZCode 模型选择可抽卡，直接用等价空上下文发送。
+      const highspeed: HighspeedSendContext = isHarnessSession
+        ? { override: buildHighspeedRuntimeOverride(null) }
+        : await prepareHighspeedSendContext(
+            targetSessionId,
+            prepareHighspeedTurn,
+            submission?.modelSelection,
+          );
       const ack = await dispatchSubmissionCommand(
         "sendText",
         {
           text,
-          ...submission,
+          ...(submission ?? {}),
           ...(options?.requestedDelivery ? { requestedDelivery: options.requestedDelivery } : {}),
           conversationQuotes: options?.conversationQuotes,
           ...(readyAttachments.length > 0 ? { attachments: readyAttachments } : {}),
@@ -4257,6 +4436,18 @@ export function SessionPane({
           );
           return "blocked" as const;
         }
+        if (isHarnessSession) {
+          // harness 会话：ACK 的 message 是服务端写给人看的说明（如「请新建任务」）；
+          // 被拒的错误带上「是哪个智能体」（会话态取快照 config.harness）。
+          const harness = snapshotRef.current?.config.harness;
+          const reason = ack.message ?? ack.reasonCode ?? "sendText 被拒绝";
+          const agent = harness?.name ?? harness?.id;
+          throw harnessRejectedError(
+            agent !== undefined && agent !== ""
+              ? intl.formatMessage({ id: "chat.harness.rejectedWithAgent" }, { agent, reason })
+              : reason,
+          );
+        }
         throw new Error(ack.reasonCode ?? "sendText 被拒绝");
       }
       if (draftBinding) {
@@ -4293,6 +4484,10 @@ export function SessionPane({
       sessionId,
       settleCurrentQueueInputs,
       waitForDraftSession,
+      draftHarnessId,
+      draftWorktreeEnabled,
+      isHarnessDraft,
+      isHarnessSession,
     ],
   );
 
@@ -4376,17 +4571,22 @@ export function SessionPane({
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         const runtimeModelUnavailable = detail.includes("provider.notInRegistry");
+        // harness 命令被拒：横幅直接显示服务端/harness 的原话（未登录、连接失效等）。
+        const harnessRejected = isHarnessRejectedError(error);
         // 首发前 switchModelConfig 失败只会抛回 Composer；Composer 为了保留草稿
         // 仅写日志，不会生成 snapshot.control.lastError，用户看到的结果就是“点击没反应”。
         // 这里把 admission 前失败收口为 pane-local 错误横幅，不改变 desktop continuous 或
         // Web remote replayable 的发送/恢复语义，草稿仍由 Composer 原路径保留。
         setSendSubmissionError({
-          code:
-            getRemoteConnectionFailureCode(error) ??
-            (runtimeModelUnavailable ? "ZCODE_RUNTIME_MODEL_UNAVAILABLE" : "SEND_FAILED"),
-          message: runtimeModelUnavailable
+          code: harnessRejected
+            ? HARNESS_COMMAND_REJECTED_CODE
+            : (getRemoteConnectionFailureCode(error) ??
+              (runtimeModelUnavailable ? "ZCODE_RUNTIME_MODEL_UNAVAILABLE" : "SEND_FAILED")),
+          message: harnessRejected
             ? detail
-            : intl.formatMessage({ id: "chat.error.sendFailed" }),
+            : runtimeModelUnavailable
+              ? detail
+              : intl.formatMessage({ id: "chat.error.sendFailed" }),
           detail,
           ...(sessionId ? { taskId: sessionId } : {}),
         });
@@ -5046,6 +5246,8 @@ export function SessionPane({
   const followupModeSyncKeyRef = useRef<string | null>(null);
   useEffect(() => {
     const targetSessionId = sessionId ?? prewarmSessionId;
+    // harness 会话由外部 agent 驱动，不补发 ZCode 的 setFollowupMode CAS。
+    if (isHarnessSession) return;
     if (!targetSessionId || !appFollowupMode || snapshotRevision === null) return;
     if (snapshotSessionId !== targetSessionId) return;
     if (snapshotFollowupMode === appFollowupMode) {
@@ -5065,6 +5267,7 @@ export function SessionPane({
     appFollowupMode,
     configCommandBarrier,
     dispatchConfigCas,
+    isHarnessSession,
     prewarmSessionId,
     sessionId,
     snapshotFollowupMode,
@@ -5517,13 +5720,16 @@ export function SessionPane({
   });
   // retry 的产品裁决属于行级权威投影。这里仅提供命令能力，入口是否展示
   // 完全读取 row.actions.canRetry，禁止再用 pane phase 形成第二套 guard。
-  const retryActionsEnabled = runtimeReady && !readOnly && !selectionSideChat && Boolean(sessionId);
+  // harness 会话由外部 agent 执行，编辑/重试等改写历史的行内操作不提供。
+  const retryActionsEnabled =
+    runtimeReady && !readOnly && !selectionSideChat && !isHarnessSession && Boolean(sessionId);
   // fork 可用性由行级 row.actions.canFork（CLI stable resolver 投影）与 session 锁
   // availability.fork（compact）共同裁决；pane 只在锁关闭时提供命令回调。
   const forkActionsEnabled =
     runtimeReady &&
     !readOnly &&
     !selectionSideChat &&
+    !isHarnessSession &&
     Boolean(sessionId) &&
     snapshot?.availability.fork.allowed !== false;
   const forkToWorktreeSupport = useWorktreeSupport(
@@ -5553,7 +5759,8 @@ export function SessionPane({
   );
   // editUserQuery 已由 command 层防御 latest real user query，并在 running
   // 提交时先 stop barrier 再 rewind/rerun；UI 不应再用 completed gate 把入口整轮隐藏。
-  const editActionsEnabled = runtimeReady && !readOnly && !selectionSideChat && Boolean(sessionId);
+  const editActionsEnabled =
+    runtimeReady && !readOnly && !selectionSideChat && !isHarnessSession && Boolean(sessionId);
   const isDraft = sessionId === null;
   // 滚动恢复必须使用与 sessionId 匹配的 lease projection。切换 session 的 render 与
   // passive effect 不在同一时刻，旧 lease 的 rows 若提前交给 timeline，会让新记忆按旧
@@ -5790,25 +5997,67 @@ export function SessionPane({
         ? null
         : projectedComposerError;
     if (!projected || !controlLastErrorKey) return null;
+    // 回合内失败（prompt 被 harness 拒绝：fault.harness. 系，或恢复失败/初始化中断两个
+    // command 码）：横幅同样显示「<agent>：<原话>」（agent 取快照 config.harness；ZCode
+    // 会话没有 harness，文案完全不变）。判断用 memo 依赖里的 controlLastError（与
+    // projectedComposerError 同源）；agent 名经 snapshotRef 读最新快照，不把 memo 依赖
+    // 扩到整个 snapshot。
+    const harnessAgent =
+      controlLastError && isHarnessTurnFailureCode(controlLastError.code)
+        ? (snapshotRef.current?.config.harness?.name ?? snapshotRef.current?.config.harness?.id)
+        : undefined;
+    const error =
+      harnessAgent !== undefined && harnessAgent !== ""
+        ? {
+            ...projected,
+            message: intl.formatMessage(
+              { id: "chat.harness.rejectedWithAgent" },
+              { agent: harnessAgent, reason: projected.message },
+            ),
+          }
+        : projected;
     const key = controlLastErrorKey;
     return {
-      error: projected,
+      error,
       // v4 control.lastError 是投影事实，单纯关闭 banner 不会改投影。
       // 这里只记录当前错误指纹，避免下一次 render 把同一条错误立刻重新顶回来；新错误 at/message 变化仍会显示。
       dismiss: () =>
         setDismissedErrorKeys((keys) => (keys.includes(key) ? keys : [...keys.slice(-19), key])),
     };
   }, [
+    controlLastError,
     controlLastErrorKey,
     dismissDraftModelReadinessError,
     dismissedModelUnavailableKey,
     draftModelReadinessError,
+    intl,
     projectedComposerError,
     quotaBanner.takesOverError,
     sendSubmissionError,
     sessionModelUnavailable,
   ]);
   const composerError = composerBanner?.error ?? null;
+  // harness 失败横幅下方的登录指引（草稿态所选 id / 会话态快照 id；按 authMethods 判定）。
+  const harnessAuthHint = useMemo(() => {
+    const harnessId =
+      sessionId !== null ? (snapshotRef.current?.config.harness?.id ?? null) : draftHarnessId;
+    return harnessAuthHintLines({
+      failure: composerBanner?.error ?? null,
+      authMethods:
+        agentHarnessListEntries.find((entry) => entry.id === harnessId)?.authMethods ?? undefined,
+      formatLoginMethod: (method) =>
+        method.description !== undefined
+          ? intl.formatMessage(
+              { id: "settings.agentHarness.loginMethod" },
+              { name: method.name, description: method.description },
+            )
+          : intl.formatMessage(
+              { id: "settings.agentHarness.loginMethod.nameOnly" },
+              { name: method.name },
+            ),
+      genericShortHint: intl.formatMessage({ id: "settings.agentHarness.loginHint.genericShort" }),
+    });
+  }, [composerBanner, agentHarnessListEntries, sessionId, draftHarnessId, intl]);
   const retryConfigReadRow = snapshot?.rows.window.findLast(
     (row) => row.kind === "userInput" && row.origin === "realUser",
   );
@@ -5850,11 +6099,12 @@ export function SessionPane({
   const handleDismissComposerError = useCallback(() => composerBanner?.dismiss(), [composerBanner]);
   // 远端 workspace 的模型目录来自远端 Registry；本机配置保存后由 Provisioning 自动下发，
   // 因此缺模型横幅只切换措辞，配置/升级动作仍统一指向本机。
-  const modelConfigTarget: ChatErrorBannerModelConfigTarget = isRemoteWorkspaceIdentity(
-    workspaceIdentity ?? "",
-  )
-    ? "remote"
-    : "local";
+  // Web 直连独立 Server 的身份键命中 base host 时，模型配置就在所连 server 上，用本地措辞。
+  const modelConfigTarget: ChatErrorBannerModelConfigTarget =
+    isRemoteWorkspaceIdentity(workspaceIdentity ?? "") &&
+    !isBaseWorkspaceHostIdentity(workspaceIdentity, baseWorkspaceHostIds)
+      ? "remote"
+      : "local";
   const handleOpenModelSettings = useCallback(() => {
     setPendingSettingsSectionIntent("modelProvider");
     openSettingsTab();
@@ -6369,6 +6619,67 @@ export function SessionPane({
         onResume={handleResumeQueue}
       />
     ) : null;
+  const handleSetHarnessConfigOption = useCallback(
+    (configId: string, value: string | boolean) => {
+      const current = snapshotRef.current;
+      if (!sessionId || current === null) return;
+      const agent = current.config.harness?.name ?? current.config.harness?.id;
+      const describeRejection = (reason: string): string =>
+        agent !== undefined && agent !== ""
+          ? intl.formatMessage({ id: "chat.harness.optionFailed" }, { agent, reason })
+          : reason;
+      const toastBusy = (): void => {
+        toast(intl.formatMessage({ id: "chat.harness.optionBusy" }));
+      };
+      // setHarnessConfigOption 是 CAS 命令：baseRevision 取当前投影 revision；stale ack
+      // 带 revisionAtDecision（CLI 当前 revision），用它重试一次即可收敛（与配置面
+      // dispatchConfigCas 同款）。结果分类抽成 settle，首次与重试共用：noop 静默（该
+      // 选项对当前 harness 不生效）、stale 提示忙碌、failed/rejected toast「<智能体>：
+      // <原话>」——harness 原话不被「操作太频繁」吞掉。
+      const attempt = async (baseRevision: number): Promise<CommandAck> =>
+        dispatchCommand(
+          "setHarnessConfigOption",
+          { configId, value },
+          sessionId,
+          baseRevision,
+          current.logEpoch,
+        );
+      const settle = (ack: CommandAck): void => {
+        if (ack.status === "accepted" || ack.status === "duplicate") return;
+        if (ack.status === "noop") return;
+        if (ack.status === "stale") {
+          toastBusy();
+          return;
+        }
+        toast(describeRejection(ack.message ?? ack.reasonCode ?? ""));
+      };
+      void attempt(current.revision).then(
+        (ack) => {
+          if (ack.status === "stale") {
+            const retryRevision = ack.revisionAtDecision;
+            if (retryRevision === undefined) {
+              toastBusy();
+              return;
+            }
+            void attempt(retryRevision).then(settle, (retryError: unknown) => {
+              toast(
+                describeRejection(
+                  retryError instanceof Error ? retryError.message : String(retryError),
+                ),
+              );
+            });
+            return;
+          }
+          settle(ack);
+        },
+        (error: unknown) => {
+          toast(describeRejection(error instanceof Error ? error.message : String(error)));
+        },
+      );
+    },
+    [dispatchCommand, intl, sessionId],
+  );
+
   const composerNode = readOnly ? null : (
     <ConversationComposer
       statusContent={showQuotaBanner ? null : statusCapsules}
@@ -6385,9 +6696,20 @@ export function SessionPane({
       // 草稿 taskId 仍为 null，但 prewarm 已经拥有独立 AgentRuntime。
       // 只给 Skill catalog 下发 effective id，避免 UI 扫到 prewarm runtime 尚未加载的新 Skill。
       skillCatalogSessionId={effectiveSessionId}
-      pluginUiSessionId={effectiveSessionId}
+      // harness 会话不挂 ZCode 插件 UI：session id 置 null，插件状态插槽与挂载请求一并失效。
+      pluginUiSessionId={isHarnessSession ? null : effectiveSessionId}
       draftMode={isDraft}
       draftConfig={draftConfig}
+      harnessActive={isHarnessSession}
+      // harness 会话的 `/` 面板命令目录（agent 经 available_commands_update 推送）；
+      // 草稿期快照未到，undefined = 面板关闭（保持既有草稿行为）。
+      harnessCommands={snapshot?.config.harness?.commands}
+      // harness 会话选项菜单（模型/推理档位/速度/模式等）：目录来自快照，
+      // 切换发 setHarnessConfigOption（CAS），失败 toast「<智能体>：<原因>」。
+      harnessOptions={snapshot?.config.harness?.options}
+      onSetHarnessConfigOption={handleSetHarnessConfigOption}
+      draftHarnessId={isHarnessDraft ? draftHarnessId : null}
+      onSelectDraftHarness={handleSelectDraftHarness}
       composerDraft={composerDraft}
       composerDraftScopeToken={composerDraftScopeToken}
       rootDraftScopeKey={composerScopeKey(newTaskComposerScope)}
@@ -6405,7 +6727,7 @@ export function SessionPane({
       captureComposerSubmissionDraftTransaction={captureComposerSubmissionDraftTransaction}
       updateComposerContent={updateComposerContent}
       persistComposerContent={persistComposerContent}
-      createSubmissionFromComposer={createSubmissionFromComposer}
+      createSubmissionFromComposer={isHarnessSession ? undefined : createSubmissionFromComposer}
       telemetryDraftConfig={telemetryDraftConfig}
       // 完整视图浮窗默认是一条输入框：草稿项目栏不进入浮窗，切到对话 tab 再选择项目。
       contextHeader={isDraft && !isFloatingPresentation ? draftComposerHeader : undefined}
@@ -6471,7 +6793,9 @@ export function SessionPane({
       onSelectThought={handleSelectThought}
       onSwitchMode={handleSwitchMode}
       onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
-      onSendCompressionCommand={handleSendCompressionCommand}
+      // harness 会话不支持压缩（HARNESS_UNSUPPORTED_AVAILABILITY.compact）：入口传
+      // undefined（压缩按钮的回调链在 contextUsage 内无点击消费，属防御性收口）。
+      onSendCompressionCommand={isHarnessSession ? undefined : handleSendCompressionCommand}
       modelGuide={modelGuide}
       error={composerError}
       onDismissError={handleDismissComposerError}
@@ -6621,6 +6945,16 @@ export function SessionPane({
           独立展示时抵消队列衔接输入框的负边距，不改变原命令或数据归属。 */}
       {blockingInteractionId && queueNode ? <div className="pb-7">{queueNode}</div> : null}
       {composerNode}
+      {composerNode !== null && harnessAuthHint !== null ? (
+        <div
+          className="px-1 pb-1 text-ui-sm break-words text-foreground-subtle"
+          data-testid="harness-auth-hint"
+        >
+          {harnessAuthHint.map((line, lineIndex) => (
+            <div key={`${lineIndex}-${line}`}>{line}</div>
+          ))}
+        </div>
+      ) : null}
       {composerEdit.editSession?.conflictPreview ? (
         <ConversationFileRewindDialog
           variant="editConflict"
@@ -6636,7 +6970,9 @@ export function SessionPane({
       ) : null}
       {/* 办公模式显示主动任务推荐；编程模式保留原有小型场景入口。 */}
       {/* 完整视图浮窗只露出输入框，草稿推荐提示不进入浮窗。 */}
+      {/* harness 草稿交给外部 agent 执行：场景快捷入口（周报总结等）是 ZCode 场景数据，整组不渲染。 */}
       {isDraft &&
+      !isHarnessDraft &&
       !isFloatingPresentation &&
       (!isOfficeMode || sharedSettings?.proactiveSuggestionsEnabled === true) ? (
         <ConversationDraftSuggestedPromptsContainer
@@ -6724,7 +7060,7 @@ export function SessionPane({
         onDrop={effectiveDropTargetController?.onDrop}
         className={cn(
           "relative flex h-full min-h-0 flex-col",
-          compactForRemoteControl && "min-w-0",
+          (compactForRemoteControl || isMobileCompactViewport) && "min-w-0",
         )}
       >
         {effectiveDropTargetController?.active ? (
@@ -6752,10 +7088,12 @@ export function SessionPane({
           ref={conversationLayoutContainerRef}
           className={cn(
             "@container/conversation relative flex min-h-0 flex-1 flex-col",
-            compactForRemoteControl && "min-w-0",
+            (compactForRemoteControl || isMobileCompactViewport) && "min-w-0",
           )}
         >
-          {sessionId && !compactForRemoteControl ? (
+          {sessionId && !compactForRemoteControl && !isHarnessSession ? (
+            // harness 会话不进入分享链路：预检的行读取虽已由路由层转到 harness 快照，但发布链路
+            // 其余环节（工作流快照、产物读取）未对 harness 适配验证，保守隐藏（与 header 入口同口径）。
             <ConversationSharePopover
               key={sessionId}
               sessionId={sessionId}
@@ -6839,7 +7177,7 @@ export function SessionPane({
                     onFork={forkActionsEnabled ? handleFork : undefined}
                     onRetry={retryActionsEnabled ? handleRetry : undefined}
                     onFeedbackChange={
-                      !readOnly && !selectionSideChat && sessionId
+                      !readOnly && !selectionSideChat && !isHarnessSession && sessionId
                         ? handleAssistantFeedback
                         : undefined
                     }
@@ -6909,7 +7247,7 @@ export function SessionPane({
                         ? handleFloatingLatestTurnSummaryChange
                         : undefined
                     }
-                    compactEmptyStateWithDock={compactForRemoteControl}
+                    compactEmptyStateWithDock={compactForRemoteControl || isMobileCompactViewport}
                     conversationFindQuery={!isDraft && focused ? conversationFindQuery : ""}
                     conversationFindActiveIndex={
                       !isDraft && focused ? conversationFindActiveIndex : -1
@@ -6938,7 +7276,8 @@ export function SessionPane({
                             commentEnabled: selectionCommentSupported,
                             annotationWorkspaceKey: workspaceKey,
                             onAddToCurrentTask: handleAddSelectionToCurrentTask,
-                            ...(selectionSideChat
+                            // harness 会话的选区旁聊也是 ZCode 会话操作，入口随 harness 关闭。
+                            ...(selectionSideChat || isHarnessSession
                               ? {}
                               : {
                                   sideActionDisabled: selectionSideActionBlocked,

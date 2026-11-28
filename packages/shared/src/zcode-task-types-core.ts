@@ -349,6 +349,12 @@ export interface ZCodeTaskMeta {
    * 预分配的 sessionId，标记从创建到运行恒定，供月亮图标与系统分组归属使用。
    */
   offPeakTaskId?: string;
+  /**
+   * harness 会话身份标记（fork additive，与 cronAutomationId/offPeakTaskId 同类的
+   * 身份字段）：任务由外部 agent harness（Claude Code / Gemini CLI 等的 ACP 适配器）
+   * 驱动时写入并随 meta_json 持久化。provider 是闭集（只有 glm），不承载该身份。
+   */
+  harness?: { id: string; name?: string };
   /** fork 产物保留来源 taskId，供 UI 做本地化标题兜底和后续追溯。 */
   forkedFromTaskId?: string;
   /** 未读任务记录最近一次标记/产生未读的时间，用于跨重启保留蓝点状态。 */

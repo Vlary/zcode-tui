@@ -84,6 +84,9 @@ export const parseGlobalArgs = (argv: string[]) =>
         type: "boolean",
       },
       "prepare-storage": { type: "boolean" },
+      // `zcode app-server` 独立模式：进程自己读共享凭据库并作为账户 Provider 的凭据来源。
+      // 只给没有宿主推送账户配置的 stdio 宿主（`zcode acp`）使用；缺省关闭。
+      standalone: { type: "boolean" },
       stdio: {
         type: "boolean",
       },
