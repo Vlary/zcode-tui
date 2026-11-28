@@ -27,6 +27,7 @@ import { getTasksIndexDatabasePath, getZCodeDataRootDir } from "#src/paths.js";
 import {
   createProjectDataRepository,
   projectStorage,
+  type HostOwnerScope,
   type ProjectMigrationContext,
 } from "#src/project-storage/index.js";
 import { runTasksDatabaseMigrations } from "#src/session/tasksDatabase/migrations.js";
@@ -351,6 +352,8 @@ export class TaskIndexRepo {
     private readonly storageHostId?: string,
     private readonly startupDbPath?: string,
     private readonly startupBusyTimeoutMs = 5000,
+    // 持库宿主装配范围：standalone server 下直连请求按本地执行（remote-policy 同源判定）。
+    private readonly ownerScope?: HostOwnerScope,
   ) {}
 
   /** Host 装配层共用迁移后的组织库；UI 只能通过 project/remote-projects 服务访问。 */
@@ -370,12 +373,12 @@ export class TaskIndexRepo {
 
   async getProjectRepository() {
     await this.ensureReady();
-    return projectStorage.repository(this.getDatabase(), this.storageHostId);
+    return projectStorage.repository(this.getDatabase(), this.storageHostId, this.ownerScope);
   }
 
   async getProjectDataRepository() {
     await this.ensureReady();
-    return createProjectDataRepository(this.getDatabase(), this.storageHostId);
+    return createProjectDataRepository(this.getDatabase(), this.storageHostId, this.ownerScope);
   }
 
   async ensureReady(): Promise<void> {

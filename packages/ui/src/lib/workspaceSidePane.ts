@@ -172,6 +172,21 @@ export interface BrowserUseSidePaneTab {
   browserUseResizeBaselineVersion?: number;
 }
 
+/**
+ * Web（standalone server）模式的 Agent 浏览器控制面板。
+ * 桌面 browser/browser-use tab 依赖 Electron `<webview>`；Web 模式的面板内容是
+ * server 无头浏览器的截图流 + 命令端点（packages/web/src/browser-control），
+ * 不持有 guest 进程，也不需要 residency/suspend 生命周期。
+ */
+export interface WebBrowserControlSidePaneTab {
+  /** 单例 tab：重复打开只激活既有面板，与 git/developer-tools 同形。 */
+  id: "web-browser-control";
+  type: "web-browser-control";
+  ownerTaskId?: string | null;
+  workspaceKey?: string | null;
+  openedAt?: number;
+}
+
 export interface OpenBackgroundBashSideTabRequest {
   workspacePath: string;
   workspaceIdentity?: string;
@@ -589,6 +604,7 @@ export type WorkspaceSidePaneTab =
   | DeveloperToolsSidePaneTab
   | TerminalSidePaneTab
   | BrowserUseSidePaneTab
+  | WebBrowserControlSidePaneTab
   | SubagentSessionSidePaneTab
   | SubagentDirectorySidePaneTab
   | SelectionSideChatPaneTab
@@ -716,6 +732,10 @@ function createBrowserSidePaneTab(options?: {
 
 function createGitSidePaneTab(): GitSidePaneTab {
   return { id: "git", type: "git", openedAt: Date.now() };
+}
+
+function createWebBrowserControlSidePaneTab(): WebBrowserControlSidePaneTab {
+  return { id: "web-browser-control", type: "web-browser-control", openedAt: Date.now() };
 }
 
 function createTreemappingSidePaneTab(
@@ -1198,6 +1218,9 @@ export function isSidePaneTabVisibleInScope(
     case "extension-logs":
     case "plugin-market":
     case "treemapping":
+    // Web Agent 浏览器控制面板观察的是 server 进程内浏览器，与当前对话无关，
+    // 归属语义与 git 相同（workspace 级可见）。
+    case "web-browser-control":
       return true;
     case "browser-use":
       return tab.sessionId === scope.ownerTaskId;
@@ -1311,6 +1334,13 @@ export function resolveSidePaneScopeState(
   isSidePaneCollapsed: boolean;
 } {
   const activeTabId = resolveActiveTabForOwner(state, scope, preferredTabId);
+  // Web Agent 浏览器面板（2026-11-23 第八轮）：它是 workspace 级可见 tab，跨会话存活。若沿用
+  // 「有 tab 展开」的默认，同工作区只要开过该面板，进入任何没有对话级偏好的会话（含新建任务）
+  // 都会自动展开并激活它。没有偏好时改为默认收起；手动展开/收起写下的对话级偏好照旧优先。
+  const defaultCollapsed =
+    activeTabId !== null &&
+    state?.tabs.some((tab) => tab.id === activeTabId && tab.type === "web-browser-control") ===
+      true;
   return {
     sidePaneState:
       state && state.activeTabId !== (activeTabId ?? "")
@@ -1322,7 +1352,7 @@ export function resolveSidePaneScopeState(
       (scope.ownerTaskId === null &&
         !state?.tabs.some((tab) => tab.id === activeTabId && tab.type === "plugin-ui"))
         ? true
-        : (collapsedPreference ?? false),
+        : (collapsedPreference ?? defaultCollapsed),
   };
 }
 
@@ -1899,6 +1929,12 @@ export function activateGitSidePane(
   current: WorkspaceSidePaneState | null,
 ): WorkspaceSidePaneState {
   return activateSidePaneTab(current, createGitSidePaneTab());
+}
+
+export function openWebBrowserControlSidePane(
+  current: WorkspaceSidePaneState | null,
+): WorkspaceSidePaneState {
+  return activateSidePaneTab(current, createWebBrowserControlSidePaneTab());
 }
 
 export function activateTreemappingSidePane(

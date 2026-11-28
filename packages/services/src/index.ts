@@ -151,6 +151,7 @@ export {
   IZCodeAgentService,
   type ZCodeAgentLocalRuntimeChildProcesses,
   ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE,
+  ZCODE_AGENT_SERVICE_UNWRAP,
 } from "./zcode-agent/zcodeAgent.js";
 export {
   isZCodeAgentModelSelectionBasisUnsupportedError,

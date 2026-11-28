@@ -61,6 +61,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
+import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
 import { useCodingPlanUpgradeDialog } from "@/settings/CodingPlanUpgradeDialogProvider.js";
 export { attachRemoteProjectWorkspace } from "@/project-sidebar/remote-navigation.js";
 export { useRemoteWorkspaceConnectionGate } from "@/project-sidebar/useRemoteWorkspaceConnectionGate.js";
@@ -88,6 +89,10 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
   } = useProjectDirectory();
   const { tree, pin } = useProjectPinIntent(authoritativeTree);
   const remoteSync = useProjectRemoteSync(directory);
+  // 未读视图与无项目任务区、角标同一判据（见 view.ts 的 isLocalTaskHost）。
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const diagnostics = useProjectConnectionDiagnostics(directory, props, hostReadErrors);
   const navigateToTask = useProjectTaskNavigation(props, tree, remoteService);
   useAppControlNavigation(props, tree, navigateToTask);
@@ -328,9 +333,11 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                         <ProjectTaskRows
                           key={view}
                           kind={view}
-                          tasks={selectProjectRows(view === "unread" ? authoritativeTree : tree, {
-                            kind: view,
-                          })}
+                          tasks={selectProjectRows(
+                            view === "unread" ? authoritativeTree : tree,
+                            { kind: view },
+                            baseWorkspaceHostIds,
+                          )}
                           onSelect={onSelectTask}
                           refresh={refresh}
                         />

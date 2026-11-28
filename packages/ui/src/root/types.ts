@@ -8,7 +8,7 @@ import type {
   WebRemoteControlWorkspaceSwitchOptions,
 } from "@zcode/shared";
 import type { IServiceAccessor } from "@zcode/services";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { CreateTaskOptions, CreateTaskRequest } from "@/app-shell/types.js";
 import type { SettingsShareTaskTarget } from "@/conversation-share-interaction/SettingsShareManagement.js";
 
@@ -63,6 +63,12 @@ export interface RootProps {
   unavailableWorkspacePath?: string;
   /** 初始 workspace 的身份隔离键，远程工作区需要透传 */
   initialWorkspaceIdentity?: string;
+  /**
+   * base 连接直连持库宿主的 host 身份（Web 直连独立 Server 时为 remote:server:<id>）。
+   * 属于该 host 的 workspaceIdentity 是 server 本机身份键而非远程 attachment，
+   * services 解析按本地 base 执行；桌面端不传，远程 workspace 语义保持不变。
+   */
+  baseWorkspaceHostId?: string;
   /** 初始要打开的 task，从全局 task 列表进入时透传 */
   initialTaskId?: string;
   /** 手机目录 admission 完成后，在 prewarm 前接收项目和输入草稿。 */
@@ -86,6 +92,27 @@ export interface RootProps {
   preferDirectoryBrowser?: boolean;
   /** 是否支持 Electron 内嵌浏览器 side pane，默认仅桌面端支持 */
   supportsEmbeddedBrowser?: boolean;
+  /**
+   * Web（standalone server）模式的 Agent 浏览器控制面板宿主组件。
+   * 由 packages/web 注入（browser-control-web 模块：截图轮询 + 命令端点客户端），
+   * 桌面/远控壳不传；存在即视为面板可用（available），Side Pane 以独立 tab 承载。
+   * visible 由 Side Pane 侧传入：仅 tab 激活且面板可见时才轮询。
+   */
+  webBrowserControlPane?: ComponentType<{ visible: boolean }>;
+  /**
+   * Web（standalone server）「agent 用浏览器时自动打开面板」联动宿主
+   * （packages/web/src/browser-control 注入；docs spec 第六轮修复 B2）。
+   * 低频探测 /api/browser-control/agent-activity；活动时间戳的新边沿、活动会话即当前
+   * 会话（activeTaskId）、面板未激活三者同时成立时调用 onReveal(sessionId)（宿主负责
+   * 会话内去重并打开、激活 web-browser-control 面板）。首帧只对齐不弹；active 只用于
+   * 跳过 reveal，边沿记忆不随激活态翻转重置。与面板宿主成对注入。
+   */
+  webBrowserControlAutoReveal?: ComponentType<{
+    enabled: boolean;
+    active: boolean;
+    activeTaskId: string | null;
+    onReveal: (sessionId: string) => void;
+  }>;
   /** 是否启用远程工作区能力，Web 普通模式先只支持本地 server 工作区 */
   allowRemoteWorkspace?: boolean;
   /** Web 远程控制模式下的已打开 workspace 切换入口 */

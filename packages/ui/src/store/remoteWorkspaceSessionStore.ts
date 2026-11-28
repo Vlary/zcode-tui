@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import type { RemoteTarget, WorkspacePurpose } from "@zcode/shared";
+import {
+  remoteHostIdFromWorkspaceIdentity,
+  type RemoteTarget,
+  type WorkspacePurpose,
+} from "@zcode/shared";
 import type { IServiceAccessor } from "@zcode/services";
 import { remoteAgentServiceGeneration } from "@/lib/remoteAgentServiceGeneration.js";
 import { createRemoteWorkspaceDisconnectedError } from "@/lib/remoteWorkspaceServiceError.js";
@@ -21,6 +25,12 @@ export type RemoteWorkspaceConnectionOverlay = "disconnected" | "reconnecting";
 
 interface RemoteWorkspaceSessionState {
   baseServices: IServiceAccessor | null;
+  /**
+   * base 连接直连持库宿主的 host 身份集合（Web 直连独立 Server 时为
+   * remote:server:<id>）。树上任务/prepareSession 投影的 workspaceIdentity 属于这些
+   * host 时按本地 base services 执行，而不是等待远程 attachment。
+   */
+  baseWorkspaceHostIds: readonly string[];
   sessionsById: Record<string, RemoteWorkspaceSession>;
   sessionIdByWorkspacePath: Record<string, string>;
   // 之前只按 workspacePath 建索引，同路径不同远端会互相覆盖。
@@ -28,6 +38,7 @@ interface RemoteWorkspaceSessionState {
   sessionIdByWorkspaceIdentity: Record<string, string>;
   connectionOverlayByWorkspaceKey: Record<string, RemoteWorkspaceConnectionOverlay>;
   registerBaseServices: (services: IServiceAccessor) => void;
+  registerBaseWorkspaceHostIds: (hostIds: readonly string[]) => void;
   registerSession: (session: RemoteWorkspaceSession) => void;
   unregisterSession: (sessionId: string) => void;
   bindWorkspacePath: (workspacePath: string, sessionId: string) => void;
@@ -40,6 +51,7 @@ interface RemoteWorkspaceSessionState {
 
 export const useRemoteWorkspaceSessionStore = create<RemoteWorkspaceSessionState>()((set) => ({
   baseServices: null,
+  baseWorkspaceHostIds: [],
   sessionsById: {},
   sessionIdByWorkspacePath: {},
   sessionIdByWorkspaceIdentity: {},
@@ -47,6 +59,10 @@ export const useRemoteWorkspaceSessionStore = create<RemoteWorkspaceSessionState
   registerBaseServices: (services) =>
     set({
       baseServices: services,
+    }),
+  registerBaseWorkspaceHostIds: (hostIds) =>
+    set({
+      baseWorkspaceHostIds: hostIds.map((id) => id.trim()).filter(Boolean),
     }),
   registerSession: (session) =>
     set((state) => ({
@@ -160,8 +176,45 @@ export function registerRemoteWorkspaceSession(session: RemoteWorkspaceSession):
   useRemoteWorkspaceSessionStore.getState().registerSession(session);
 }
 
-export function registerBaseWorkspaceServices(services: IServiceAccessor): void {
-  useRemoteWorkspaceSessionStore.getState().registerBaseServices(services);
+export function registerBaseWorkspaceServices(
+  services: IServiceAccessor,
+  options?: { omitWindowHostController?: boolean },
+): void {
+  // Web 直连独立 Server 没有 WindowHost controller：IWindowControllerService 的实现只在桌面宿主里，
+  // 服务端不存在该通道；而客户端会无条件为它建代理。带着它注册 base services 时，任务行的
+  // 归档 / 重命名 / 置顶 / 已读都会被发给不存在的通道而失败（界面只提示「归档任务失败」）。
+  // 摘掉后，上游为「无控制器宿主」保留的回退（直接调 zcodeTaskService）生效。桌面与远控路由不摘。
+  useRemoteWorkspaceSessionStore
+    .getState()
+    .registerBaseServices(
+      options?.omitWindowHostController ? withoutWindowHostController(services) : services,
+    );
+}
+
+function withoutWindowHostController(services: IServiceAccessor): IServiceAccessor {
+  // IServiceAccessor 是纯字段对象，解构摘掉一个字段不会丢失原型方法。
+  const { windowControllerService: _windowHostController, ...rest } = services;
+  return rest;
+}
+
+export function registerBaseWorkspaceHostIds(hostIds: readonly string[]): void {
+  useRemoteWorkspaceSessionStore.getState().registerBaseWorkspaceHostIds(hostIds);
+}
+
+/**
+ * 判定 workspaceIdentity 是否属于 base 连接直连的持库宿主（Web 直连独立 Server）。
+ * 这类 identity 是 server 的本机身份键（remote:server:<id>:<path>），不代表待连接的
+ * 远程 attachment；桌面端 SSH/WSL/Source 远程 workspace 不注册 base host，判定为 false，
+ * 保持原有 remote-waiting fail-closed 语义。
+ */
+export function isBaseWorkspaceHostIdentity(
+  workspaceIdentity: string | null | undefined,
+  baseWorkspaceHostIds: readonly string[] | undefined,
+): boolean {
+  const identity = workspaceIdentity?.trim();
+  if (!identity || !baseWorkspaceHostIds?.length) return false;
+  const hostId = remoteHostIdFromWorkspaceIdentity(identity);
+  return Boolean(hostId && baseWorkspaceHostIds.includes(hostId));
 }
 
 export function unregisterRemoteWorkspaceSession(sessionId: string): void {

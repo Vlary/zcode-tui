@@ -10,6 +10,7 @@ export type OpenTabLauncherItemId =
   | "review"
   | "terminal"
   | "browser"
+  | "web-browser-control"
   | "developer-tools";
 
 export function resolveOpenTabLauncherItemIds({
@@ -18,17 +19,26 @@ export function resolveOpenTabLauncherItemIds({
   canOpenSelectionSideConversation = false,
   canOpenSites = false,
   supportsEmbeddedBrowser = true,
+  webBrowserControlAvailable = false,
 }: {
   developerToolsEnabled: boolean;
   hasReviewTab: boolean;
   canOpenSelectionSideConversation?: boolean;
   canOpenSites?: boolean;
   supportsEmbeddedBrowser?: boolean;
+  /** Web（standalone server）Agent 浏览器控制面板宿主是否注入；与 webview 面板独立门控。 */
+  webBrowserControlAvailable?: boolean;
 }): OpenTabLauncherItemId[] {
   const itemIds: OpenTabLauncherItemId[] = ["files"];
 
   if (supportsEmbeddedBrowser) {
     itemIds.push("browser");
+  }
+
+  // 评审修订（app-shell 语义）：截图流控制面板是独立入口，不与 webview browser 项绑定，
+  // Web+Server 壳（supportsEmbeddedBrowser=false）也能打开。
+  if (webBrowserControlAvailable) {
+    itemIds.push("web-browser-control");
   }
 
   itemIds.push("terminal");

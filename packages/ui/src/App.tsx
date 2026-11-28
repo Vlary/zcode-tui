@@ -140,6 +140,8 @@ export function App({
   isMacDesktop,
   isWindowsDesktop,
   supportsEmbeddedBrowser: explicitSupportsEmbeddedBrowser,
+  webBrowserControlPane,
+  webBrowserControlAutoReveal,
 }: AppProps) {
   // 展示 label 统一从快捷键生效表取（用户改键后 tooltip 同步更新），不再硬编码键位。
   const toggleSidebarShortcutLabel = useShortcutCommandLabel("toggleSidebar");
@@ -227,6 +229,7 @@ export function App({
   const {
     isTerminalOpen,
     setIsTerminalOpen,
+    setIsSidebarVisible,
     sidePaneState,
     recentClosedSidePaneTabs,
     isSidePaneCollapsed,
@@ -240,6 +243,9 @@ export function App({
     handleToggleBrowser,
     handleOpenBrowserTab,
     handleOpenBrowserPermissionSettings,
+    handleOpenWebBrowserControl,
+    handleToggleWebBrowserControl,
+    handleAutoRevealWebBrowserControl,
     handleToggleGit,
     handleOpenGit,
     handleOpenWhiteboard,
@@ -287,6 +293,8 @@ export function App({
     isDesktop,
     isWorkspaceVisible,
     supportsEmbeddedBrowser,
+    // 面板宿主由 packages/web 注入；存在即认为 Web Agent 浏览器控制面板可用。
+    webBrowserControlAvailable: Boolean(webBrowserControlPane),
     platform,
     defaultWhiteboardNamePrefix: intl.formatMessage({
       id: "whiteboard.defaultName",
@@ -445,6 +453,13 @@ export function App({
   const commandCenterWorkspaceTabs = useMemo(() => tabs.filter(isWorkspaceTab), [tabs]);
   const activeSidePaneTab = useMemo(() => getActiveSidePaneTab(sidePaneState), [sidePaneState]);
   const isBrowserOpen = activeSidePaneTab?.type === "browser";
+  // Web Agent 浏览器控制面板激活态：面板未收起且当前 tab 是 web-browser-control。
+  // 供头部直达按钮的高亮/切换（修复 B3）与自动 reveal 的跳过判定（修复 B2：已激活时
+  // 不再自动弹，探测与边沿消费照常进行）。
+  const isWebBrowserControlActive =
+    !isSidePaneCollapsed && activeSidePaneTab?.type === "web-browser-control";
+  // JSX 里组件必须以大写开头（小写会被当成 DOM 标签）。
+  const WebBrowserControlAutoRevealHost = webBrowserControlAutoReveal;
   const isGitOpen = activeSidePaneTab?.type === "git";
   const hasGitTab = sidePaneState?.tabs.some((tab) => tab.type === "git") ?? false;
   const handleRefreshGit = useCallback(() => {
@@ -1106,6 +1121,7 @@ export function App({
         canOpenCommunity: canOpenCommunityFromQuickPick,
         isSidebarVisible,
         supportsEmbeddedBrowser,
+        supportsWebBrowserControl: Boolean(webBrowserControlPane),
         // quick pick 命令只关心登录态布尔值。
         // 如果依赖完整 user 对象，auth store 返回等价新引用时会重建整组 command/run 闭包。
         isLoggedIn,
@@ -1139,6 +1155,7 @@ export function App({
           togglePreview: () => runVisibleWorkspaceCommand(handleToggleBrowser),
           openTerminalTab: () => runVisibleWorkspaceCommand(handleOpenTerminalTabIfWritable),
           openBrowserTab: () => runVisibleWorkspaceCommand(handleOpenBrowserTab),
+          openWebBrowserControl: () => runVisibleWorkspaceCommand(handleOpenWebBrowserControl),
           openReviewTab: () => runVisibleWorkspaceCommand(handleOpenGitIfWritable),
           // 「打开扩展日志」与「重新加载扩展」同一条件：有扩展门面（docs/plugins/extension-host.md §16.8）。
           ...(reloadExtensions
@@ -1161,6 +1178,8 @@ export function App({
       handleOpenSettingsSection,
       handleSwitchTheme,
       handleOpenBrowserTab,
+      handleOpenWebBrowserControl,
+      handleToggleWebBrowserControl,
       handleOpenGitIfWritable,
       handleOpenTerminalTabIfWritable,
       handleToggleBrowser,
@@ -1177,6 +1196,7 @@ export function App({
       openSettingsTab,
       openWorkspaceShortcutLabel,
       supportsEmbeddedBrowser,
+      webBrowserControlPane,
       toggleSidebarShortcutLabel,
       toggleTerminalShortcutLabel,
       themeTarget,
@@ -1294,6 +1314,18 @@ export function App({
       {/* Bugfix: 反馈是应用级能力，必须固定走本机 base host；SSH session 连接中或断开时，
           workspace-scoped services 会切成断连代理，不能让反馈提交跟随远程 session 失效。 */}
       <FeedbackHost feedbackService={baseFeedbackService} platform={platform} />
+      {/* 修复 B2：agent 用浏览器时自动打开 Web Agent 浏览器控制面板（Web 壳注入的联动宿主）。
+          面板常开修复（2026-11-23）：只对当前会话（activeTaskId）的活动触发；落点换成
+          handleAutoRevealWebBrowserControl——会话内至多一次、不落盘对话级展开偏好。
+          面板激活态只用于跳过 reveal，边沿记忆由宿主自己跨激活态翻转保留。 */}
+      {WebBrowserControlAutoRevealHost ? (
+        <WebBrowserControlAutoRevealHost
+          enabled={Boolean(webBrowserControlPane)}
+          active={Boolean(isWebBrowserControlActive)}
+          activeTaskId={activeTaskId}
+          onReveal={handleAutoRevealWebBrowserControl}
+        />
+      ) : null}
       <PluginUiWorkspaceProvider onOpenSidePane={handleOpenPluginUi}>
         {/* 扩展视图标签的打开入口：启动页条目与能力 views.open（docs/plugins/extension-host.md §8）。 */}
         <ExtensionViewsProvider
@@ -1370,6 +1402,7 @@ export function App({
             canTaskNavForward={canTaskNavForward}
             isTerminalOpen={isTerminalOpen}
             isSidebarVisible={isSidebarVisible}
+            setIsSidebarVisible={setIsSidebarVisible}
             isBrowserOpen={isBrowserOpen}
             supportsEmbeddedBrowser={supportsEmbeddedBrowser}
             isGitOpen={isGitOpen}
@@ -1426,6 +1459,9 @@ export function App({
             handleToggleTerminal={handleToggleTerminalIfWritable}
             handleToggleBrowser={handleToggleBrowser}
             handleOpenBrowserTab={handleOpenBrowserTab}
+            handleOpenWebBrowserControl={handleOpenWebBrowserControl}
+            handleToggleWebBrowserControl={handleToggleWebBrowserControl}
+            webBrowserControlPane={webBrowserControlPane}
             handleOpenBrowserPermissionSettings={handleOpenBrowserPermissionSettings}
             handleOpenWhiteboard={handleOpenWhiteboard}
             handleOpenDeveloperTools={handleOpenDeveloperTools}

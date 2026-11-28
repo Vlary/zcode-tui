@@ -457,7 +457,8 @@ function V4ComposerModelControlsImpl({
   modelSelectionRefresh,
   sessionId,
   provider,
-  isWebRemoteControl = false,
+  // FP5 泛化后仅剩 isMobileViewport 驱动布局；prop 保留兼容既有调用方传参。
+  isWebRemoteControl: _isWebRemoteControl = false,
   isMobileViewport = false,
   draftMode = false,
   draftConfig,
@@ -1249,7 +1250,8 @@ function V4ComposerModelControlsImpl({
   // Bug 根因：手机端固定宽度的二级菜单没有消费 Radix 测得的当前方向可用宽度，
   // 共享 min-w-32 还会阻止极窄空间继续收缩。保持二级交互，同时把窗口边缘作为硬上限。
   const providerSubmenuClassName =
-    isWebRemoteControl && isMobileViewport
+    // FP5：二级菜单限宽是窄视口布局行为，主界面 Web 窄触屏与远控同权。
+    isMobileViewport
       ? "w-40 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
       : undefined;
   useToolbarShortcutBindings({

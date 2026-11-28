@@ -8,7 +8,12 @@ export const CORE_USER_ACTION_FEATURES = {
   "task.layout": ["open_split", "split_right", "split_down", "close_pane"],
   "conversation.composer.message": ["send", "stop"],
   "conversation.composer.attachment": ["add", "remove", "retry_upload"],
-  "conversation.composer.config": ["change_model", "change_thought_level", "change_mode"],
+  "conversation.composer.config": [
+    "change_model",
+    "change_thought_level",
+    "change_mode",
+    "change_agent",
+  ],
   "conversation.queue.item": ["send_now", "edit", "remove", "reorder"],
   "conversation.queue.policy": [
     "resume",
@@ -93,6 +98,8 @@ export const SETTINGS_USER_ACTION_FEATURES = {
     "clear_cache",
     "clear_all_data",
   ],
+  "settings.acp": ["toggle_acp_endpoint"],
+  "settings.agentHarness": ["upsert", "test_connection", "toggle_enabled", "delete"],
 } as const;
 
 export type CoreUserActionFeatureId = keyof typeof CORE_USER_ACTION_FEATURES;

@@ -30,6 +30,7 @@ zcode hooks trust status --workspace /absolute/path/to/project --json
 - `--agent-always-background on|off`：用于 prompt、target 和 TUI，默认 `on`。打开时 Agent 工具没有 `run_in_background` 参数，子代理总在后台运行，结果经完成通知在之后的回合送回；关闭时回到可选 `run_in_background`、省略时前台运行的形态。只对本次启动有效，不写入会话，`app-server` 拒绝此参数；同一进程里模型用 CreateSession 新建的根会话不继承它，按缺省开启。规则见 [07-subagent.md](../design/v2/tool/07-subagent.md)「ZCode 当前实现」。不论开关取值，`--prompt` 与 `--target` 都等后台工作（Agent、Bash、workflow）结束、通知回合跑完后才输出结果并退出，不设超时，见 [自动化](13-automation.md)。
 - `--browser-use=headless`：显式启用 CLI 管理的无界面浏览器；可用 `--browser-executable <absolute-path>` 指定浏览器。后者不能单独使用。
 - `--browser-state <path>`：配合 `--browser-use=headless`，在每个会话的浏览器上下文中注入只读的 Playwright storage state 登录态文件；相对路径按启动目录解析。不传时自动加载 `~/.zcode/cli/browser-state.json`（存在时），`--no-browser-state` 关闭默认加载。文件可用 `playwright open --save-storage <file> <url>` 在登录后关闭窗口生成；会话中的登录变化不会写回文件。
+- `--standalone`：配合 `app-server` 使用，默认关闭。开启后进程自行读取共享登录凭据并作为账户 provider 的凭据来源，供没有宿主推送账户配置的 stdio 宿主（如 `zcode acp`）使用；在 `agent-server` 上无效。
 - `--locale auto|en-US|zh-CN`、`--no-color`、`--verbose`：语言、颜色与附加诊断。
 - `--version`/`-v`：版本；`-v` 不是 verbose。
 

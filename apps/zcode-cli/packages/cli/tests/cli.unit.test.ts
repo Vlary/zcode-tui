@@ -6138,6 +6138,49 @@ test("passes the Desktop presentation surface to the protocol app server", async
   assert.equal(ctx.stderr.output(), "");
 });
 
+test("passes --standalone to app-server but never to agent-server", async () => {
+  const appServer = createContext(["app-server", "--stdio", "--standalone"]);
+  const appServerOptions: Array<{ standalone?: boolean }> = [];
+  assert.equal(
+    await run(appServer, {
+      runZCodeProtocolAgent: async (options) => {
+        appServerOptions.push(options ?? {});
+      },
+    }),
+    0,
+  );
+  assert.equal(appServerOptions.length, 1);
+  assert.equal(appServerOptions[0]?.standalone, true);
+
+  // 缺省不出现该键：宿主拉起的 app-server 仍靠 updateAccountConfig 推送账户配置。
+  const plain = createContext(["app-server", "--stdio"]);
+  const plainOptions: Array<{ standalone?: boolean }> = [];
+  assert.equal(
+    await run(plain, {
+      runZCodeProtocolAgent: async (options) => {
+        plainOptions.push(options ?? {});
+      },
+    }),
+    0,
+  );
+  assert.equal(plainOptions.length, 1);
+  assert.ok(!("standalone" in plainOptions[0]!));
+
+  // agent-server 是宿主（server/agent service）的子进程，--standalone 对它不生效。
+  const agentServer = createContext(["agent-server", "--stdio", "--standalone"]);
+  const agentServerOptions: Array<{ standalone?: boolean }> = [];
+  assert.equal(
+    await run(agentServer, {
+      runZCodeProtocolAgent: async (options) => {
+        agentServerOptions.push(options ?? {});
+      },
+    }),
+    0,
+  );
+  assert.equal(agentServerOptions.length, 1);
+  assert.ok(!("standalone" in agentServerOptions[0]!));
+});
+
 test("rejects force MCS before starting the protocol app server", async () => {
   const ctx = createContext(["app-server", "--stdio", "--force-mcs"]);
   let called = false;

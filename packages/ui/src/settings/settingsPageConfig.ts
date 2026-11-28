@@ -149,6 +149,23 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     titleId: "settings.browser.title",
     groupId: "basics",
   },
+  // ACP（Agent Client Protocol）接入紧跟「浏览器」：同为「外部客户端驱动本
+  // server 的 agent」入口，Web standalone 部署才有意义（桌面模式由 CLI stdio
+  // 命令 `zcode acp` 承接，配置里隐藏）。
+  {
+    id: "acp",
+    icon: Cable,
+    titleId: "settings.acp.title",
+    groupId: "basics",
+  },
+  // Agent Harness 管理紧跟 ACP：同为「外部 agent 接入」入口，且同为 standalone
+  // HTTP server 的能力（桌面模式没有 /api/agent-harness/* 数据面，分区隐藏）。
+  {
+    id: "agentHarness",
+    icon: Bot,
+    titleId: "settings.agentHarness.title",
+    groupId: "basics",
+  },
   // 电脑控制紧跟「浏览器」：两者都是给 Agent 用的本机操控入口，
   // 放在基础设置里让用户在同一处理解「控制浏览器 / 控制整台电脑」的关系。
   {
@@ -241,6 +258,14 @@ export function createSettingsPageConfig({
   const showComputerUse = isDesktop || isMacDesktop || isWindowsDesktop;
   const settingsSections = BASE_SETTINGS_SECTIONS.filter((section) => {
     if (section.id === "computerUse" && !showComputerUse) return false;
+    // ACP 接入是 standalone HTTP server 的能力；桌面模式没有 /api/acp/* 数据面，
+    // 分区隐藏（桌面侧 ACP 由 `zcode acp` stdio 命令承接）。
+    if (section.id === "acp" && (isDesktop || isMacDesktop || isWindowsDesktop)) {
+      return false;
+    }
+    if (section.id === "agentHarness" && (isDesktop || isMacDesktop || isWindowsDesktop)) {
+      return false;
+    }
     return isSettingsSectionEnabled(section.id);
   });
   const settingsSectionGroups = BASE_SETTINGS_SECTION_GROUPS.map((group) => ({

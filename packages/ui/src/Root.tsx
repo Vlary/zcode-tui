@@ -95,7 +95,10 @@ import { useDesktopNativeThemeSync } from "@/root/useDesktopNativeThemeSync.js";
 import { useRootPlatformEffects } from "@/root/useRootPlatformEffects.js";
 import { useRootWorkspaceActions } from "@/root/useRootWorkspaceActions.js";
 import { useBotBroadcastEffects } from "@/root/useBotBroadcastEffects.js";
-import { registerBaseWorkspaceServices } from "@/store/remoteWorkspaceSessionStore.js";
+import {
+  registerBaseWorkspaceHostIds,
+  registerBaseWorkspaceServices,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import type { RootProps } from "@/root/types.js";
 import { DiffsWorkerPoolProvider } from "@/root/DiffsWorkerPoolProvider.js";
 import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
@@ -212,6 +215,7 @@ function RootInner({
   unavailableWorkspacePath,
   initialWorkspaceIdentity,
   initialWorkspacePurpose,
+  baseWorkspaceHostId,
   initialTaskId,
   initialTaskDraft,
   isDesktop,
@@ -222,6 +226,8 @@ function RootInner({
   allowOpenWorkspace = true,
   preferDirectoryBrowser,
   supportsEmbeddedBrowser: explicitSupportsEmbeddedBrowser,
+  webBrowserControlPane,
+  webBrowserControlAutoReveal,
   allowRemoteWorkspace = true,
   webRemoteControlWorkspaceSwitcher,
   initialSidebarFileTreeOpen,
@@ -643,12 +649,26 @@ function RootInner({
     [],
   );
 
+  // baseWorkspaceHostId 只由 Web（standalone server）直连装配传入；该装配没有 WindowHost controller。
+  const isWebStandaloneHost = Boolean(baseWorkspaceHostId?.trim());
   useEffect(() => {
     // 跨 workspace 任务列表需要一个稳定的“本地/root services”入口。
     // 桌面端 renderer 启动时会注册一次，但 Web 和测试入口也会直接挂 Root；
     // 这里再以 Root props 兜底注册，避免当前激活远端 workspace 时本地列表误用远端 host。
-    registerBaseWorkspaceServices(services);
-  }, [services]);
+    registerBaseWorkspaceServices(services, {
+      omitWindowHostController: isWebStandaloneHost,
+    });
+  }, [services, isWebStandaloneHost]);
+
+  useEffect(() => {
+    // Web（standalone server）直连装配：树上任务与 prepareSession 投影的
+    // workspaceIdentity 是持库 server 的本机身份（remote:server:<id>:<path>），
+    // 不是待连接的远程 attachment。注册 host 身份后 services 解析按本地 base
+    // 执行，否则会话面会停在「设备未连接」的 remote-waiting。桌面端不传该 prop。
+    if (baseWorkspaceHostId?.trim()) {
+      registerBaseWorkspaceHostIds([baseWorkspaceHostId.trim()]);
+    }
+  }, [baseWorkspaceHostId]);
 
   useBotBroadcastEffects(services, tabStoreApi);
 
@@ -1686,6 +1706,8 @@ function RootInner({
                 isMacDesktop={isMacDesktop}
                 isWindowsDesktop={isWindowsDesktop}
                 supportsEmbeddedBrowser={supportsEmbeddedBrowser}
+                webBrowserControlPane={webBrowserControlPane}
+                webBrowserControlAutoReveal={webBrowserControlAutoReveal}
               />
             </RemoteProjectPresentationProvider>
           </RemoteWorkspaceControllerProvider>

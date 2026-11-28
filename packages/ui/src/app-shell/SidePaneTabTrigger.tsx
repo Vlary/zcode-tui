@@ -17,6 +17,7 @@ import {
   FileIcon,
   FileCode2Icon,
   FileDiffIcon,
+  EyeIcon,
   MapIcon,
   MessageSquareTextIcon,
   PlugIcon,
@@ -369,6 +370,12 @@ export function SidePaneTabIcon({ tab }: { tab: WorkspaceSidePaneTab }) {
     return <BrowserUseTabIcon tab={tab} />;
   }
 
+  // Web Agent 浏览器控制面板：server 截图流面板，用「观察」图标与 webview browser tab
+  // （favicon/地球）区分；无 source 字段，必须在 source 访问前拦截。
+  if (tab.type === "web-browser-control") {
+    return <EyeIcon className="size-3.5" />;
+  }
+
   if (tab.source.type === "patch") {
     const fileDisplayTarget = getPatchFileDisplayTarget(tab.source);
     if (fileDisplayTarget) {
@@ -583,6 +590,11 @@ export function getSidePaneTabTitle(
   // 用页面标题（agent 导航后由 getState 回填），缺省复用 browser.title 文案。
   if (tab.type === "browser-use") {
     return tab.title?.trim() || formatMessage({ id: "browser.title" });
+  }
+
+  // Web Agent 浏览器控制面板：固定面板标题（截图流内容无页面标题可回填）。
+  if (tab.type === "web-browser-control") {
+    return formatMessage({ id: "sidePane.webBrowserControl" });
   }
 
   if (tab.type === "plugin-ui") {

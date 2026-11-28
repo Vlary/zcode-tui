@@ -19,6 +19,7 @@ import {
   createTaskAutoArchiveScheduler,
   IProjectService,
   shouldRescanTaskAutoArchive,
+  type ProjectDirectories,
 } from "#src/project/index.js";
 import {
   createManagedWorktreeService,
@@ -181,6 +182,20 @@ export {
 export { createCredentialService } from "./credential/credentialService.js";
 export { createBroadcastService } from "./broadcast/broadcastService.js";
 export { createZCodeAgentService } from "./zcode-agent/zcodeAgentService.js";
+export {
+  getInProcessZCodeAgentIdleRuntimeReclaimer,
+  getInProcessZCodeAgentSubscriptionRouteJanitor,
+  evaluateIdleReclaimBlocker,
+  RECLAIM_QUIET_MS,
+  RECLAIM_PROBE_TIMEOUT_MS,
+} from "./zcode-agent/zcodeAgentService.js";
+export type {
+  ZCodeAgentIdleRuntimeCandidate,
+  ZCodeAgentIdleRuntimeReclaimer,
+  ZCodeAgentIdleRuntimeReclaimResult,
+  IdleReclaimBlockerInput,
+  ZCodeAgentSubscriptionRouteJanitor,
+} from "./zcode-agent/zcodeAgentService.js";
 export type {
   PluginUserOptionsReader,
   ZCodeAgentPluginUserOptionsResult,
@@ -409,6 +424,8 @@ export {
 
 import {
   buildServerRemoteWorkspaceIdentity,
+  isRemoteWorkspaceIdentity,
+  parseRemoteWorkspaceIdentity,
   DEFAULT_APP_TOOL_SEARCH_MODE,
   remoteHostIdFromWorkspaceIdentity,
 } from "@zcode/shared";
@@ -491,8 +508,12 @@ import { buildAgentTelemetrySpawnEnv } from "./zcode-agent/agentTelemetryEnv.js"
 import { resolveZCodeAgentPresentationSurface } from "./zcode-agent/zcodeAgentPresentationSurface.js";
 import { createZCodeTaskServiceAdapter } from "./zcode-agent/zcodeTaskServiceAdapter.js";
 import { createZCodeSessionService } from "./zcode-session/zcodeSessionService.js";
-import { createZCodeTaskIndexSyncer } from "./zcode-agent/zcodeTaskIndexSyncer.js";
+import {
+  createZCodeTaskIndexSyncer,
+  type ZCodeTaskIndexSyncer,
+} from "./zcode-agent/zcodeTaskIndexSyncer.js";
 import { TaskIndexRepo } from "./session/taskIndexRepo.js";
+import type { HostOwnerScope } from "#src/project-storage/index.js";
 import { AutomationRepo } from "#src/session/automationRepo.js";
 import type { AppSettings } from "@zcode/shared";
 import { createBotsService } from "./bots/botsService.js";
@@ -1254,6 +1275,76 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * @param options.parentPort - Electron host process 的 parentPort，
  *        用于 BroadcastService 跨窗口中转。传 null 则广播为空操作。
  */
+/**
+ * browser-use 执行桥的宿主侧契约（host→main WebContentsView+CDP，或 standalone server 的
+ * 内置 headless Chromium）。独立命名以便 createServerHostServices 与 createLocalServices
+ * 共用同一份结构，避免两处声明漂移。
+ */
+export interface BrowserControlExecutor {
+  list(input: {
+    requestId: string;
+    sessionId: string;
+    turnId?: string;
+    workspaceKey: string;
+    workspacePath: string;
+    workspaceIdentity?: string;
+    remoteSessionId?: string;
+    clientMode: BrowserClientMode;
+    sessionContext: "live" | "cached";
+    source?: BrowserControlRequestSource;
+  }): Promise<BrowserBackendDescriptor[]>;
+  execute(input: {
+    requestId: string;
+    browserId?: string;
+    browserGeneration?: number;
+    sessionId: string;
+    turnId?: string;
+    workspaceKey: string;
+    workspacePath: string;
+    workspaceIdentity?: string;
+    remoteSessionId?: string;
+    clientMode: BrowserClientMode;
+    sessionContext: "live" | "cached";
+    source?: BrowserControlRequestSource;
+    command: BrowserCommand;
+  }): Promise<{ ok: boolean; [k: string]: unknown }>;
+}
+
+/**
+ * browser-use 执行桥的调用来源（上面 list/execute 入参的 `source`）。
+ * `ambient-context` = 每条消息发送前的只读 ambient 收集（collectBrowserAmbientContext），
+ * 不是 agent 对浏览器的真实使用；宿主据此区分是否点亮「agent 浏览器活动」
+ * （2026-11-23 面板常开修复）。缺省即 agent 驱动（interaction/browserList、
+ * interaction/browserExecute）。
+ */
+type BrowserControlRequestSource = "ambient-context";
+
+/**
+ * 给 RPC 出口的 projectService 附加 workspaceIdentity（standalone server 专用）。
+ * 只包 prepareSession / resolveSessionDirectories 两个目录出口：树上任务投影的 identity
+ * 由 repository 的 backfillRemoteHostIdentity 生成（remote:server:<id>:<path>），目录出口
+ * 不带同构 identity 时，UI 新建任务建的 tab 与后续点击任务的 identity 匹配会失败。
+ * readTree / 写命令原样透传，不引入额外身份登记或投影改写。
+ */
+function wrapProjectServiceWorkspaceIdentity(
+  service: IProjectService,
+  buildIdentity: (workspacePath: string) => string,
+): IProjectService {
+  const withIdentity = (directories: ProjectDirectories) => ({
+    ...directories,
+    workspaceIdentity: directories.workspaceIdentity ?? buildIdentity(directories.workspacePath),
+  });
+  return {
+    ...service,
+    async prepareSession(params) {
+      return withIdentity(await service.prepareSession(params));
+    },
+    async resolveSessionDirectories(task, hostId) {
+      return withIdentity(await service.resolveSessionDirectories(task, hostId));
+    },
+  };
+}
+
 export function createLocalServices(options: {
   /** Desktop 注入 Main 的私有加解密桥；系统主密钥不进入 Host/CLI。 */
   credentialCipherProvider?: CredentialCipher;
@@ -1323,6 +1414,22 @@ export function createLocalServices(options: {
   // 注入点：默认 resolver 已能覆盖 dev/桌面/SSH 远端三类形态；
   // 测试或特殊宿主想强制走自定义 binary/参数时从这里注入。
   zcodeAgentCommandResolver?: ZCodeAgentCommandResolver;
+  /**
+   * Agent 服务的最外层包装钩子（additive）：传入原始 IZCodeAgentService，返回替代实例，
+   * ServiceCollection 与全部下游引用拿到的都是返回值。不传时行为逐字不变。
+   * 用途：Agent Harness 路由层（agent-harness）在测试装配中把 harness 会话交给运行时。
+   * 第二参数 ctx（fork additive）提供包装期还不可得的 services 内部依赖：
+   * taskIndexRepo 在钩子调用前已创建（闭包直取）；taskIndexSyncer 是延迟解引用——
+   * 它需要包装后的 agentService 才能创建（钩子返回值正是它的构造入参），只能给出
+   * 「创建完成后」的取值函数。旧的单参数钩子照常工作（多传的参数被忽略）。
+   */
+  wrapAgentService?: (
+    agentService: IZCodeAgentService,
+    ctx: {
+      taskIndexRepo?: TaskIndexRepo;
+      taskIndexSyncer?: () => ZCodeTaskIndexSyncer | undefined;
+    },
+  ) => IZCodeAgentService;
   /** Desktop Main 提前异步采集的本机 runtime 环境；Local Host 注入后不再同步启动 login shell。 */
   runtimeProcessEnvPatch?: Record<string, string>;
   /** 仅桌面 Local Host 有本机发布目标时注入；安装前路径固定，仅定位程序，不下发给远端或 Web。 */
@@ -1343,6 +1450,27 @@ export function createLocalServices(options: {
   serviceAuthorityMode?: ServiceAuthorityMode;
   /** 可信 Server Core 注入，区分物理持库 Host 与历史 workspace canonical route。 */
   projectStorageHostId?: string;
+  /**
+   * standalone server（浏览器直连持库宿主）时给 project 存储/服务传入的装配范围。
+   * owner 虽是 server 身份（非 "local"），但直连客户端就是持库宿主本体：
+   * route/prepareSession/远端断言共用 isLocalHostRequest 判定（remote-policy.ts），
+   * 不再被「被远程桌面连」的远端限制误伤（Web 直连新建任务被拒 remote-project-required）。
+   */
+  projectOwnerScope?: HostOwnerScope;
+  /**
+   * standalone server 注入的 workspace 身份派生（buildServerRemoteWorkspaceIdentity）。
+   * 仅包装 RPC 出口的 prepareSession/resolveSessionDirectories 返回值，使目录身份与
+   * 树上任务投影同构；桌面/stdio 装配不注入，保持原返回形状。
+   */
+  projectWorkspaceIdentity?: (workspacePath: string) => string;
+  /**
+   * standalone server（createServerHostServices）的稳定 Source Server id：
+   * projectOwnerScope.standaloneServer 时用于 agent service/processManager 的
+   * workspace target 归一钩子（2026-11-23 workspace 归属修复），把无 identity 的
+   * 路径形态与旧 serverId 的 remote:server 形态统一为当前 server identity。
+   * 桌面/stdio 装配不传，不注入钩子。
+   */
+  sourceServerId?: string;
   sourceServerWorkspaceService?: ISourceServerWorkspaceService;
   resolveProjectHostService?: (hostId: string) => Promise<IProjectService>;
   /** 只取已在线来源的原始项目快照，不触发 identity 迁移、连接或 Agent 启动。 */
@@ -1366,33 +1494,7 @@ export function createLocalServices(options: {
    */
   onAppControlServiceCreated?: (handle: AppControlServiceHandle) => void;
   /** browser-use 执行桥（host→main WebContentsView+CDP）；desktop host 注入，缺省则 browser 不可用。 */
-  browserControlExecutor?: {
-    list(input: {
-      requestId: string;
-      sessionId: string;
-      turnId?: string;
-      workspaceKey: string;
-      workspacePath: string;
-      workspaceIdentity?: string;
-      remoteSessionId?: string;
-      clientMode: BrowserClientMode;
-      sessionContext: "live" | "cached";
-    }): Promise<BrowserBackendDescriptor[]>;
-    execute(input: {
-      requestId: string;
-      browserId?: string;
-      browserGeneration?: number;
-      sessionId: string;
-      turnId?: string;
-      workspaceKey: string;
-      workspacePath: string;
-      workspaceIdentity?: string;
-      remoteSessionId?: string;
-      clientMode: BrowserClientMode;
-      sessionContext: "live" | "cached";
-      command: BrowserCommand;
-    }): Promise<{ ok: boolean; [k: string]: unknown }>;
-  };
+  browserControlExecutor?: BrowserControlExecutor;
   /** Windows desktop-local Host 的 CUA turn 状态投影；其它 authority 会在装配层拒绝。 */
   cuaOperationStateReporter?: CuaOperationStateReporter;
 }): ServiceCollection {
@@ -1509,7 +1611,13 @@ export function createLocalServices(options: {
   const systemService = createSystemService();
   // onboarding 资格与任务列表共用同一份全局 tasks-index；repo 懒加载数据库，提前构造不会
   // 增加启动 I/O，后续 session syncer 也继续复用这一实例。
-  const taskIndexRepo = new TaskIndexRepo(undefined, options?.projectStorageHostId);
+  const taskIndexRepo = new TaskIndexRepo(
+    undefined,
+    options?.projectStorageHostId,
+    undefined,
+    5000,
+    options?.projectOwnerScope,
+  );
   // onboarding 完成记录：userId 由登录态补全（apikey/未登录为 null），见 docs/onboarding-record-spec.md。
   const onboardingEvidenceLogger = createServiceLogger("onboardingRecordService");
   const onboardingRecordService = createOnboardingRecordService({
@@ -2345,6 +2453,7 @@ export function createLocalServices(options: {
       read: (params) => fileService.readdir(params),
     },
     ownerHostId: options?.projectStorageHostId,
+    ownerScope: options?.projectOwnerScope,
     resolveHost: options?.resolveProjectHostService,
     repository: () => taskIndexRepo.getProjectRepository(),
     workspaceDirectory: join(projectDataRoot(), "workspace"),
@@ -2367,6 +2476,13 @@ export function createLocalServices(options: {
       }),
     },
   });
+  // RPC 出口的 projectService：standalone server 需要 prepareSession 返回 workspaceIdentity，
+  // 与树上任务投影（readTasks 的 backfillRemoteHostIdentity）同构。否则 Web UI 新建任务的
+  // tab 以纯路径建立，之后点击该任务会被 identity 匹配拒绝（ensureTaskNavigationWorkspace
+  // fail-closed，报“目标项目当前未连接”）。内部消费者（agent spawn 等）仍用原 service。
+  const exposedProjectService = options?.projectWorkspaceIdentity
+    ? wrapProjectServiceWorkspaceIdentity(projectService, options.projectWorkspaceIdentity)
+    : projectService;
   const taskGroupService = createTaskGroupService({
     database: () => taskIndexRepo.getOrganizationDatabase(),
     resolveTasks: async (refs) => {
@@ -2406,7 +2522,7 @@ export function createLocalServices(options: {
   // primaryWindowCoordinator 创建并复用已有窗口，renderer 刷新复用原 Host。以后支持多个主窗口时，
   // 删除需要改由 main 跨 Host 协调（docs/git/worktree.md §8.3）。
   const worktreeRemovalGate = createWorktreeRemovalGate();
-  const zcodeAgentService = createZCodeAgentService({
+  const baseZCodeAgentService = createZCodeAgentService({
     credentialCipherProvider,
     reportPluginTelemetryEvent: options?.reportPluginTelemetryEvent,
     runSessionOperation: (target, operation) =>
@@ -2429,6 +2545,28 @@ export function createLocalServices(options: {
       if (options?.projectStorageHostId && options.projectStorageHostId !== "local") return false;
       return !(await taskIndexRepo.getProjectRepository()).hasProjectWorkspace(target);
     },
+    // 2026-11-23 workspace 归属修复（standalone server 专用）：把所有进入 agent
+    // service/processManager 的 workspace target 归一为当前 server identity——
+    // ① 无 identity 的路径形态：standalone 下所有目录都在本机，一律派生
+    //    remote:server:<sourceServerId>:<path>（与 projectWorkspaceIdentity/树上投影
+    //    同构），杜绝 path key 拉起第二个 runtime（CLI 报 Request workspace is not
+    //    owned by this CLI 的根因）；
+    // ② remote:server:<旧id> 且 identity 内嵌路径与请求路径一致：统一改写为当前
+    //    serverId（数据迁移完成前的过渡兜底 + 手机端缓存旧 bridge key 的容错）。
+    // 其余 remote 形态（ssh/wsl/docker 与路径不自洽的请求）原样透传，保持上游
+    // 「同路径不同 authority 不得互认」的隔离不变式（zcodeAgentService 隔离注释）。
+    ...(options?.projectOwnerScope?.standaloneServer && options?.sourceServerId
+      ? {
+          normalizeWorkspaceTarget: buildStandaloneWorkspaceTargetNormalizer(
+            options.sourceServerId,
+          ),
+          // server→CLI workspace 引用一致性不变量（2026-11-23 远控 bridge 身份契约修复）：
+          // 手机 remote bridge 的请求带 remoteSessionId、主界面不带，standalone server 没有
+          // 远程 attachment，统一在归一链去掉，同一任务从两个入口进入对 CLI 同形，
+          // CLI 的 lineage 校验才会通过（否则报 project.session-lineage-invalid）。
+          omitRemoteSessionIdForCli: true,
+        }
+      : {}),
     prepareProjectExecution,
     prepareForkCreation: async (target) => {
       (await taskIndexRepo.getProjectRepository()).reserveCreatedTask({
@@ -2675,6 +2813,20 @@ export function createLocalServices(options: {
           },
         }),
   });
+  // 延迟解引用持有器（fork additive）：包装钩子 ctx 的 taskIndexSyncer 取值函数指向
+  // 它；syncer 在钩子返回之后创建（构造入参就是钩子返回值），创建完成后在此闭环。
+  const zcodeTaskIndexSyncerRef: { current: ZCodeTaskIndexSyncer | undefined } = {
+    current: undefined,
+  };
+  // 包装钩子（additive）：不传时恒为原对象，行为逐字不变；传入时整个 Host 的
+  // IZCodeAgentService 消费方（含 ServiceCollection 注册）都拿钩子返回值。
+  // ctx（fork additive）：taskIndexRepo 直取闭包；taskIndexSyncer 延迟解引用
+  // （syncer 需要钩子返回值才能创建，钩子内只能在调用期取值）。
+  const zcodeAgentService =
+    options?.wrapAgentService?.(baseZCodeAgentService, {
+      taskIndexRepo,
+      taskIndexSyncer: () => zcodeTaskIndexSyncerRef.current,
+    }) ?? baseZCodeAgentService;
   providerConnectivityAgentService = zcodeAgentService;
   // Helper health probe 短暂超时不应在 Computer Use turn 中途回收 Agent。resolver 会把 restart
   // 推迟到下一个 request/turn 边界；若 broker 确实已失效，当前 turn 会自然失败并由下一次请求恢复。
@@ -2692,6 +2844,8 @@ export function createLocalServices(options: {
           options.taskRuntimeReporter?.onActiveSessionCountChanged?.({ runningTaskCount })
       : undefined,
   });
+  // 延迟解引用闭环（fork additive）：包装钩子 ctx 里给出的取值函数从这里开始有值。
+  zcodeTaskIndexSyncerRef.current = zcodeTaskIndexSyncer;
   // 自动归档只由这里的定时扫描触发（启动首轮 + 每小时 + 设置变更补扫）；readTree 与任务点击
   // 都不再执行 archiveInactive。判据仍排除 syncer 观察到的非终态会话，不为扫描启动 CLI。
   const taskAutoArchiveScheduler = createTaskAutoArchiveScheduler({
@@ -3039,7 +3193,7 @@ export function createLocalServices(options: {
     .register(IZCodeTaskService, zcodeTaskService)
     .register(IZCodeAgentService, zcodeAgentService)
     .register(IZCodeSessionService, zcodeSessionService)
-    .register(IProjectService, projectService)
+    .register(IProjectService, exposedProjectService)
     .register(ITaskGroupService, taskGroupService)
     .register(IRemoteProjectService, remoteProjectService)
     .register(ICuaPermissionService, cuaPermissionService)
@@ -3598,7 +3752,56 @@ export {
   createRemoteIdentityRegistrationCache,
 } from "#src/project/index.js";
 
+/**
+ * standalone server 的 workspace target 归一函数（2026-11-23 workspace 归属修复）：
+ * ① 无 identity 的路径形态 → 派生当前 server identity；② remote:server:<旧id> 且
+ * identity 内嵌路径与请求路径一致 → 改写为当前 serverId；③ 其余（ssh/wsl/docker、
+ * 路径不自洽、已是当前 id）原样透传且保留 identity。导出供单测直证（回归：曾把
+ * 「已是当前 id」分支丢 identity 字段，正确请求被剥成 path key 拉起第二个 runtime）。
+ */
+export function buildStandaloneWorkspaceTargetNormalizer(sourceServerId: string): (target: {
+  workspacePath: string;
+  workspaceIdentity?: string;
+}) => {
+  workspacePath: string;
+  workspaceIdentity?: string;
+} {
+  return (target) => {
+    const identity = target.workspaceIdentity?.trim();
+    if (identity && isRemoteWorkspaceIdentity(identity)) {
+      const parsed = parseRemoteWorkspaceIdentity(identity);
+      if (
+        parsed?.kind !== "server" ||
+        parsed.workspacePath !== target.workspacePath ||
+        parsed.sourceServerId === sourceServerId
+      ) {
+        return {
+          workspacePath: target.workspacePath,
+          ...(identity ? { workspaceIdentity: identity } : {}),
+        };
+      }
+      return {
+        workspacePath: target.workspacePath,
+        workspaceIdentity: buildServerRemoteWorkspaceIdentity({
+          serverId: sourceServerId,
+          workspacePath: target.workspacePath,
+        }),
+      };
+    }
+    return {
+      workspacePath: target.workspacePath,
+      workspaceIdentity: buildServerRemoteWorkspaceIdentity({
+        serverId: sourceServerId,
+        workspacePath: target.workspacePath,
+      }),
+    };
+  };
+}
+
 export { startupStorage } from "#src/startup-storage/index.js";
+// additive（fork）：tasks-index 仓库的值导出——Agent Harness 的生产/e2e 装配要在
+// createLocalServices 之外打开同一物理库（同一 data dir 解析）做行断言与重启验证。
+export { TaskIndexRepo } from "./session/taskIndexRepo.js";
 
 /** 独立 Server 共用迁移屏障与身份装配；入口不得以 local owner 开放远端项目 RPC。 */
 export async function createServerHostServices(options: {
@@ -3608,7 +3811,14 @@ export async function createServerHostServices(options: {
   sourceServerId: string;
   zcodeBuiltinProviderConfigFilePath: string;
   providerProvisioningTargetEnabled?: boolean;
+  /**
+   * standalone server 自己装配的 browser-use 执行桥（内置 headless Chromium）。
+   * 缺省时不注入，agent 侧 interaction/browserList 返回空列表（能力降级而非崩溃）。
+   */
+  browserControlExecutor?: BrowserControlExecutor;
   credentialCipherProvider?: CredentialCipher;
+  /** 透传 createLocalServices 的 Agent 服务包装钩子（Agent Harness 路由层测试装配用）。 */
+  wrapAgentService?: NonNullable<Parameters<typeof createLocalServices>[0]>["wrapAgentService"];
 }) {
   // 无桌面环境不能等到首次登录或 Provisioning 才发现系统库缺失。
   const credentialCipherProvider =
@@ -3622,12 +3832,13 @@ export async function createServerHostServices(options: {
   // buildZCodeSourceHeaders() 又只读不生成。原修复只放在旧 stdio entry，SSH/WSL/Docker 的 Core 与
   // Lite HTTP 入口共用本装配却没有确保，首次 Start Plan 权益查询返回 400，Start 模型被判为不可用。
   // 收口到本装配，所有独立 Server 入口在创建 services 前得到本机自己的 deviceMid；失败只告警、不阻断启动、不伪造 ID。
-  await ensureTelemetryDeviceMid().catch((error: unknown) => {
+  const serverDeviceMid = await ensureTelemetryDeviceMid().catch((error: unknown) => {
     createServiceLogger("server-host").warn(
       undefined,
       "deviceMid 初始化失败，ZCode endpoint 请求将不带 X-Device-Mid:",
       error instanceof Error ? error.message : String(error),
     );
+    return undefined;
   });
   await migrateApplicationStorage(await createSettingService().get(), projectStorageHostId);
   const workspaceAliasRepo = new SourceServerWorkspaceAliasRepo();
@@ -3653,7 +3864,22 @@ export async function createServerHostServices(options: {
     serviceAuthorityMode: "standalone-server",
     topicResourceRelayChannel: options.topicResourceRelayChannel,
     projectStorageHostId,
+    // Web 直连装配：owner（server 身份）就是持库宿主本体，直连请求全部按本地执行；
+    // 与树上任务投影同构的 workspaceIdentity 让 UI 的新建 tab 与会话点击 identity 匹配成立。
+    projectOwnerScope: { standaloneServer: true },
+    projectWorkspaceIdentity: (workspacePath) =>
+      buildServerRemoteWorkspaceIdentity({ serverId: options.sourceServerId, workspacePath }),
+    // agent service/processManager 归一钩子用的稳定 serverId（同上，2026-11-23 归属修复）。
+    sourceServerId: options.sourceServerId,
     sourceServerWorkspaceService,
+    browserControlExecutor: options.browserControlExecutor,
+    ...(options.wrapAgentService ? { wrapAgentService: options.wrapAgentService } : {}),
+    // Bug 原因：marketing-touch.query 的 getDeviceMid 只读 Desktop 注入的 agentTelemetry，
+    // standalone 下恒 undefined，z.string().uuid().parse(undefined) 让该命令每次必抛 ZodError。
+    // 装配期已 await ensureTelemetryDeviceMid()（billing 同源修复），把同步值闭包传入，
+    // 使 marketingTouch 与 agent spawn telemetry env 共用同一设备身份；初始化失败时保持
+    // 原状（缺省不注入），不伪造 ID。
+    ...(serverDeviceMid ? { agentTelemetry: { getDeviceMid: () => serverDeviceMid } } : {}),
   });
   return { services, workspaceIdentityMapper, migrationFailedPathCount };
 }

@@ -100,7 +100,7 @@ import {
   type SubagentRuntimeConfig,
   ZCODE_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS,
   formatLogPrefix,
-  resolveWorkspaceKey,
+  resolveWorkspaceKey as resolveWorkspaceKeyRaw,
   type TraceId,
   ZCODE_AGENT_PROVIDER,
   ZCODE_AGENT_PROVIDER_NOT_READY_CODE,
@@ -175,6 +175,7 @@ import {
   zcodeToolExecResourceSchema,
   zcodeProcessResourceSampleSchema,
   zcodeSessionCloseResultSchema,
+  type ZCodeSessionReleaseUnderDirectoryResult,
   zcodeSessionReleaseUnderDirectoryResultSchema,
   zcodeSessionCompactResultSchema,
   zcodeSessionEventsResultSchema,
@@ -229,7 +230,7 @@ import {
   mergeAutomationMutationToolDenylist,
   mergeOffPeakMutationToolDenylist,
 } from "#src/zcode-agent/automationToolPolicy.js";
-import { ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE } from "./zcodeAgent.js";
+import { ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE, ZCODE_AGENT_SERVICE_UNWRAP } from "./zcodeAgent.js";
 import { createContextCompositionClient } from "#src/zcode-agent/contextCompositionClient.js";
 import {
   createPluginHostQueriesClient,
@@ -444,6 +445,7 @@ import type { IOffPeakTaskService } from "#src/session/offPeakTask.js";
 import {
   ZCodeProtocolRequestTimeoutError,
   type ZCodeProtocolClient,
+  type ZCodeProtocolClientMethod,
 } from "./zcodeProtocolClient.js";
 import { getDataBaseDir } from "../paths.js";
 import {
@@ -593,29 +595,12 @@ function isProtocolMethodNotFoundError(error: unknown): boolean {
   );
 }
 
-function buildWorkspaceRef(params: ZCodeAgentWorkspaceTarget): ZCodeWorkspaceRef {
-  return {
-    workspacePath: params.workspacePath,
-    workspaceIdentity: params.workspaceIdentity,
-    remoteSessionId: params.remoteSessionId,
-    workspaceKey: resolveWorkspaceKey(params),
-  };
-}
-
-/**
- * 会触发冷恢复的 V4 查询与命令信封带上当前 attachment 的 workspace（docs/git/worktree.md §9.3）。
- * 修复原因：只有 subscribe 带它；runtime 卸载后先到的计划目录、行分页、附件等查询让 CLI 按存储的
- * cwd 重建身份，受管 worktree 会话的 key 变成 worktree 路径，之后的反向请求被判为"不属于本 CLI"，
- * 任务打不开也不能发送。只对本地 workspace 注入：远程 Source Server 可能是不认识该字段的旧版本
- * （部分 schema 是 strict），worktree 也只支持本地。
- */
-function coldResumeWorkspace(params: ZCodeAgentWorkspaceTarget): {
-  workspace?: ZCodeWorkspaceRef;
-} {
-  return params.workspaceIdentity?.trim() || params.remoteSessionId
-    ? {}
-    : { workspace: buildWorkspaceRef(params) };
-}
+// server→CLI workspace 引用一致性不变量：发往 CLI 的 workspace 引用只能由 agent service
+// 归一链内的 buildWorkspaceRef（createZCodeAgentService 内，经 normalizeTarget）产出。原先
+// 这里另有一个不经归一的模块级同名函数供下面的请求构造使用，是绕过归一的入口，已删除——
+// buildSessionCreate/ResumeParams 改为显式接收归一链产出的引用。
+// 上游 v4.0.0 新增的 coldResumeWorkspace 也只经归一链内的 buildWorkspaceRef 产出引用，
+// 因此同样定义在 createZCodeAgentService 内（omitRemoteSessionIdForCli 约定对它同形生效）。
 
 // 已保存工作流的 target 是否带 workspace：项目档、以及
 // GUI 项目组里明说 `scope:"global"` 的动作都带 workspacePath；只给 `{ scope: "global" }` 的
@@ -784,6 +769,8 @@ function buildSessionCreateParams(
     dynamicWorkflowEnabled?: boolean;
     dynamicWorkflowMode?: DynamicWorkflowMode;
   },
+  /** 必须由归一链的 buildWorkspaceRef 产出（见上方不变量说明），不得在此另建。 */
+  workspace: ZCodeWorkspaceRef,
   omittedFields: ReadonlySet<SessionCreateCompatField> = new Set(),
 ) {
   // 工作区来源是权限边界，旧 Agent 不支持时不能省略后自动执行本地配置。
@@ -796,7 +783,7 @@ function buildSessionCreateParams(
   return {
     sessionId: params.sessionId,
     additionalDirectories: params.additionalDirectories,
-    workspace: buildWorkspaceRef(params),
+    workspace,
     parentSessionId: params.parentSessionId,
     mode: params.mode,
     model: params.model,
@@ -861,6 +848,8 @@ function buildSessionResumeParams(
     dynamicWorkflowEnabled?: boolean;
     dynamicWorkflowMode?: DynamicWorkflowMode;
   },
+  /** 必须由归一链的 buildWorkspaceRef 产出（见上方不变量说明），不得在此另建。 */
+  workspace: ZCodeWorkspaceRef,
   omittedFields: ReadonlySet<SessionResumeCompatField> = new Set(),
 ) {
   // 工作区来源是权限边界，旧 Agent 不支持时不能省略后自动执行本地配置。
@@ -873,7 +862,7 @@ function buildSessionResumeParams(
   return {
     sessionId: params.sessionId,
     additionalDirectories: params.additionalDirectories,
-    workspace: buildWorkspaceRef(params),
+    workspace,
     ...(params.thoughtLevel !== undefined && !omittedFields.has("thoughtLevel")
       ? { thoughtLevel: params.thoughtLevel }
       : {}),
@@ -958,7 +947,7 @@ function formatModelSelectionForLog(ref: ModelSelection | undefined): string | n
 }
 
 function sessionEventKey(params: ZCodeAgentSessionTarget): string {
-  return `${resolveWorkspaceKey(params)}\u0000${params.sessionId}`;
+  return `${resolveWorkspaceKeyRaw(params)}\u0000${params.sessionId}`;
 }
 
 function rememberBoundedEventId(ids: Set<string>, order: string[], eventId: string): boolean {
@@ -1091,7 +1080,7 @@ function createRuntimeUnavailableError(params: ZCodeAgentWorkspaceTarget): Error
     workspaceKey: string;
   };
   error.code = ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE;
-  error.workspaceKey = resolveWorkspaceKey(params);
+  error.workspaceKey = resolveWorkspaceKeyRaw(params);
   return error;
 }
 
@@ -1153,6 +1142,22 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
 > {
   /** 仅供 MCP 状态探测进程使用，不能把空闲回收传给 chat。 */
   mcpStatusIdleTimeoutMs?: number;
+  /**
+   * server→CLI 的 workspace 引用一致性开关（2026-11-23 远控 bridge 身份契约修复）。
+   *
+   * 不变量：同一个任务无论从主界面还是手机 remote bridge 进入，server 发给 CLI 的
+   * workspace 引用必须一致——CLI 对已激活会话与在途启动逐字段比较归属，含 remoteSessionId
+   * （validateSessionActivationWorkspace / workspaceConflict），不一致即报
+   * project.session-lineage-invalid。
+   *
+   * standalone server 没有远程 attachment：手机 remote bridge 的 remoteSessionId 只是手机端
+   * remote session store 的键，主界面请求不带它；原样透传给 CLI 就会让同一会话被两个入口
+   * 先后打开时报 lineage-invalid。开启后归一链（normalizeTarget——shadow 版
+   * buildWorkspaceRef、session create/resume 的请求构造、以及 rememberClientTarget /
+   * 活跃连接登记的 target 全部经由它）一律不带 remoteSessionId。上游桌面 remote bridge
+   * 不开启：主界面与手机共用同一个远程连接 id，本就一致。
+   */
+  omitRemoteSessionIdForCli?: boolean;
   /** Desktop Host 注入：Agent 插件推荐事实在此单点转成插件业务埋点。 */
   reportPluginTelemetryEvent?: (event: RendererTelemetryEventPayload) => void;
   accountProviderConfigSource?: ProviderSource<AccountProviderConfigSnapshot>;
@@ -1351,7 +1356,7 @@ async function respondOffPeakInternalError(
 ): Promise<void> {
   logger.warn(undefined, "Off-peak 协议请求处理失败", {
     method: request.method,
-    workspaceKey: resolveWorkspaceKey(workspace),
+    workspaceKey: resolveWorkspaceKeyRaw(workspace),
     errorName: error instanceof Error ? error.name : typeof error,
     message: error instanceof Error ? error.message : String(error),
   });
@@ -1420,6 +1425,71 @@ export function createZCodeAgentService(
   options?: CreateZCodeAgentServiceOptions,
 ): IZCodeAgentService & { disposeAllAndWait(): Promise<void> } {
   const processManager = new ZCodeAgentProcessManager(options);
+  // 2026-11-23 workspace 归属修复：standalone server 装配注入 normalizeWorkspaceTarget
+  //（同 ZCodeAgentProcessManager），在 service 边界把「无 identity 的路径形态」与
+  // 「旧 serverId 的 remote:server 形态」归一为当前 server identity。这里以局部函数
+  // shadow import 的 resolveWorkspaceKeyRaw，让本工厂内全部 key 计算/routing/spawn
+  // 都基于归一后的 target，避免同一目录因 key 形态分裂拉起第二个 runtime（CLI 侧
+  // 归属校验报 Request workspace is not owned by this CLI 的根因）。desktop 装配不
+  // 注入钩子，行为与原先逐字一致。
+  const normalizeWorkspaceTarget = options?.normalizeWorkspaceTarget;
+  const omitRemoteSessionIdForCli = options?.omitRemoteSessionIdForCli === true;
+  function normalizeTarget<T extends ZCodeAgentWorkspaceTarget>(target: T): T {
+    if (!normalizeWorkspaceTarget && !omitRemoteSessionIdForCli) return target;
+    let next = target;
+    if (normalizeWorkspaceTarget) {
+      const normalized = normalizeWorkspaceTarget(target);
+      next = {
+        ...target,
+        workspacePath: normalized.workspacePath,
+        ...(normalized.workspaceIdentity
+          ? { workspaceIdentity: normalized.workspaceIdentity }
+          : {}),
+      };
+    }
+    // server→CLI workspace 引用一致性不变量（见 omitRemoteSessionIdForCli）：所有发往 CLI
+    // 的 workspace 引用都经由本函数，这里统一去掉 remoteSessionId，两个入口对 CLI 即同形。
+    if (!omitRemoteSessionIdForCli || next.remoteSessionId === undefined) return next;
+    const { remoteSessionId: _omitted, ...withoutRemoteSession } = next;
+    return withoutRemoteSession as T;
+  }
+  function resolveWorkspaceKey(params: {
+    workspacePath: string;
+    workspaceIdentity?: string;
+  }): string {
+    return resolveWorkspaceKeyRaw(normalizeTarget(params));
+  }
+  // 同上：shadow 模块级 buildWorkspaceRef，保证发给 CLI 的 workspace 引用（session/create、
+  // readPresentation、hook trust 等全部请求边界）与 key 计算使用同一归一 target；
+  // 否则 CLI db 里会同时落 path key 与 identity key 两套归属。
+  function buildWorkspaceRef(params: ZCodeAgentWorkspaceTarget): ZCodeWorkspaceRef {
+    const normalized = normalizeTarget(params);
+    return {
+      workspacePath: normalized.workspacePath,
+      workspaceIdentity: normalized.workspaceIdentity,
+      remoteSessionId: normalized.remoteSessionId,
+      workspaceKey: resolveWorkspaceKeyRaw(normalized),
+    };
+  }
+  /**
+   * 会触发冷恢复的 V4 查询与命令信封带上当前 attachment 的 workspace（docs/git/worktree.md §9.3）。
+   * 修复原因：只有 subscribe 带它；runtime 卸载后先到的计划目录、行分页、附件等查询让 CLI 按存储的
+   * cwd 重建身份，受管 worktree 会话的 key 变成 worktree 路径，之后的反向请求被判为"不属于本 CLI"，
+   * 任务打不开也不能发送。只对本地 workspace 注入：远程 Source Server 可能是不认识该字段的旧版本
+   * （部分 schema 是 strict），worktree 也只支持本地。
+   */
+  function coldResumeWorkspace(params: ZCodeAgentWorkspaceTarget): {
+    workspace?: ZCodeWorkspaceRef;
+  } {
+    return params.workspaceIdentity?.trim() || params.remoteSessionId
+      ? {}
+      : { workspace: buildWorkspaceRef(params) };
+  }
+  // 事件去重/trace key 同样按归一 target 计算（同上），避免同一会话因入口 key 形态
+  // 不同分裂成两个序列状态。
+  function sessionEventKey(params: ZCodeAgentSessionTarget): string {
+    return `${resolveWorkspaceKey(normalizeTarget(params))}\u0000${params.sessionId}`;
+  }
   // Windows indicator 与 macOS producer lifecycle client 共用已校验、去重的 sideband facts。
   const cuaOperationTurnTracker =
     options?.cuaOperationStateReporter || options?.onCuaPipSessionLifecycle
@@ -1600,10 +1670,13 @@ export function createZCodeAgentService(
     if (!workspaces) clientWorkspaces.set(client, (workspaces = new Map()));
     const key = resolveWorkspaceKey(target);
     // 运行归属只保存地址，避免长寿命共享连接保留首发 envelope 与完整消息内容。
+    // 登记的 target 同样经归一链（server→CLI workspace 引用一致性不变量，见
+    // omitRemoteSessionIdForCli）：主界面与手机 remote bridge 登记的地址对 CLI 同形。
+    const registered = normalizeTarget(target);
     workspaces.set(key, {
-      workspacePath: target.workspacePath,
-      ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
-      ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
+      workspacePath: registered.workspacePath,
+      ...(registered.workspaceIdentity ? { workspaceIdentity: registered.workspaceIdentity } : {}),
+      ...(registered.remoteSessionId ? { remoteSessionId: registered.remoteSessionId } : {}),
     });
     const request = target as ZCodeAgentWorkspaceTarget & {
       sessionId?: string;
@@ -1627,6 +1700,8 @@ export function createZCodeAgentService(
     if (!workspaces) return undefined;
     const data = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
     let key: string | undefined;
+    // 归一钩子（standalone server）同样作用于 CLI 回发请求的 key 解析：请求里
+    // path-only 的旧形态在此被折算成 server identity，命中已注册的 identity key。
     if (data.workspace && typeof data.workspace === "object") {
       const ref = data.workspace as {
         workspaceKey?: unknown;
@@ -1638,14 +1713,20 @@ export function createZCodeAgentService(
       // worktree 路径，把项目 CLI 的反向请求误拒为"不属于本 CLI"。ref 自带的 workspaceKey 是唯一身份。
       if (typeof ref.workspaceKey === "string" && ref.workspaceKey.trim()) key = ref.workspaceKey;
       else if (typeof ref.workspacePath === "string")
-        key =
-          (typeof ref.workspaceIdentity === "string" && ref.workspaceIdentity.trim()) ||
-          ref.workspacePath;
+        key = resolveWorkspaceKey({
+          workspacePath: ref.workspacePath,
+          ...(typeof ref.workspaceIdentity === "string"
+            ? { workspaceIdentity: ref.workspaceIdentity }
+            : {}),
+        });
     }
     if (!key && typeof data.workspacePath === "string") {
-      key =
-        (typeof data.workspaceIdentity === "string" && data.workspaceIdentity.trim()) ||
-        data.workspacePath;
+      key = resolveWorkspaceKey({
+        workspacePath: data.workspacePath,
+        ...(typeof data.workspaceIdentity === "string"
+          ? { workspaceIdentity: data.workspaceIdentity }
+          : {}),
+      });
     }
     if (typeof data.topic === "string")
       key ??=
@@ -1726,9 +1807,11 @@ export function createZCodeAgentService(
     }
     waitingWorkspaceStartups.clear();
   }
-  const accountConfigSyncByClient = new WeakMap<ZCodeProtocolClient, Promise<void>>();
+  // fork：键放宽为 object，host 托管连接（ZCodeProtocolClient）与外部连接
+  // （ACP 桥的 app-server client 对象）共用同一套串行化与 revision 记账。
+  const accountConfigSyncByClient = new WeakMap<object, Promise<void>>();
   // 此缓存只去重已交付的账号快照，不表示 Worker 的 Registry 已应用该版本。
-  const accountConfigReceivedRevisionByClient = new WeakMap<ZCodeProtocolClient, string>();
+  const accountConfigReceivedRevisionByClient = new WeakMap<object, string>();
   const sessionTraceIdBySessionKey = new Map<string, TraceId>();
   const accountRequestAuthService = options?.accountRequestAuthService;
   const accountProviderConfigSource = options?.accountProviderConfigSource;
@@ -1947,6 +2030,127 @@ export function createZCodeAgentService(
     }
   }
 
+  /**
+   * fork：为 host 不托管的 app-server（ACP 桥）解析 provider runtime headers。
+   * 与 routeProviderRuntimeHeadersRequest 的分支一一对应，但 ACP 桥没有界面：
+   * 需要界面验证的访问一律按 unavailable 拒绝，不投递 providerRuntimeHeaders.request
+   * 事件；无 client.respond 通道，结果以判别联合返回，由调用方映射成 RPC 应答
+   * （packages/server/src/acp/serverAcp.ts：configNetworkError →
+   * ZCODE_PROVIDER_CONFIG_NETWORK_ERROR，networkError →
+   * ZCODE_PROVIDER_PROJECT_TOKEN_NETWORK_ERROR）。
+   */
+  async function resolveProviderRuntimeHeadersForExternalClient(params: {
+    request: unknown;
+  }): Promise<
+    | { kind: "applied"; requestAuth: AccountRequestAuthMaterial }
+    | { kind: "rejected"; errorMessage: string }
+    | { kind: "invalidParams"; message: string }
+    | { kind: "configNetworkError"; message: string }
+    | { kind: "networkError"; message: string }
+  > {
+    const outcome = await resolveProviderRuntimeHeadersForExternalClientImpl(params);
+    // S3：与 host 路径对齐的结果日志。字段只含安全元数据——requestAuth / 请求头 /
+    // apiKey / token 等材料绝不进日志；errorMessage 只含实现内合成的稳定文案。
+    const raw = (params.request ?? {}) as {
+      providerId?: unknown;
+      modelSelection?: { modelId?: unknown };
+      reason?: unknown;
+    };
+    const fields = {
+      providerId: typeof raw.providerId === "string" ? raw.providerId : undefined,
+      modelId:
+        typeof raw.modelSelection?.modelId === "string" ? raw.modelSelection.modelId : undefined,
+      reason: typeof raw.reason === "string" ? raw.reason : undefined,
+      kind: outcome.kind,
+      ...(outcome.kind === "applied"
+        ? {}
+        : {
+            errorMessage: outcome.kind === "rejected" ? outcome.errorMessage : outcome.message,
+          }),
+    };
+    if (outcome.kind === "applied") {
+      logger.info(undefined, "ZCode provider runtime headers 已应用到外部 app-server", fields);
+    } else {
+      logger.warn(undefined, "ZCode provider runtime headers 外部应用失败", fields);
+    }
+    return outcome;
+  }
+
+  async function resolveProviderRuntimeHeadersForExternalClientImpl(params: {
+    request: unknown;
+  }): Promise<
+    | { kind: "applied"; requestAuth: AccountRequestAuthMaterial }
+    | { kind: "rejected"; errorMessage: string }
+    | { kind: "invalidParams"; message: string }
+    | { kind: "configNetworkError"; message: string }
+    | { kind: "networkError"; message: string }
+  > {
+    const parsed = zcodeProviderRuntimeHeadersRequestParamsSchema.safeParse(params.request);
+    if (!parsed.success) {
+      return {
+        kind: "invalidParams",
+        message: `Invalid provider runtime headers request params: ${parsed.error.issues[0]?.message ?? String(parsed.error)}`,
+      };
+    }
+    const access = parsed.data.accountAccess;
+    try {
+      // 与 host 相同的判定次序：先按 access 静态约束决定是否读取验证配置；
+      // 配置注入后仍需要界面验证的访问在 ACP 桥上没有可用的交互面。
+      let verificationConfig: RequestVerificationConfig | null = null;
+      if (requiresRequestVerification(access)) {
+        let config: RequestVerificationConfig | null;
+        try {
+          config = (await options?.readRequestVerificationConfig?.()) ?? null;
+        } catch (error) {
+          // 稳定文案与 host 一致：底层异常原文不得进入 Agent 可见的 errorMessage。
+          return isTemporaryVerificationConfigFailure(error)
+            ? {
+                kind: "configNetworkError",
+                message: "Request verification configuration read failed",
+              }
+            : {
+                kind: "rejected",
+                errorMessage: "Request verification configuration is invalid",
+              };
+        }
+        if (!config) {
+          return {
+            kind: "rejected",
+            errorMessage: "Request verification configuration is invalid",
+          };
+        }
+        verificationConfig = config;
+      }
+      // host 在同一条件（无 access / 无鉴权服务 / 需要界面验证）回
+      // "Provider request auth is unavailable"；resolver 有服务但拿不到材料才报
+      // "Account request auth resolver returned no material"。
+      if (!access || !accountRequestAuthService) {
+        return {
+          kind: "rejected",
+          errorMessage: "Provider request auth is unavailable",
+        };
+      }
+      if (requiresRequestVerification(access, verificationConfig)) {
+        return { kind: "rejected", errorMessage: "Provider request auth is unavailable" };
+      }
+      const requestAuth = await resolveAccountRequestAuth(parsed.data);
+      if (!requestAuth) {
+        return {
+          kind: "rejected",
+          errorMessage: "Account request auth resolver returned no material",
+        };
+      }
+      return { kind: "applied", requestAuth };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      // 换证传输故障并入 network_error 预算（与 host 的结构化 RPC 错误码语义一致），
+      // 其余失败仍按「未应用 + 原因」返回。
+      return isProjectTokenTransportFailureCode(errorMessage)
+        ? { kind: "networkError", message: errorMessage }
+        : { kind: "rejected", errorMessage };
+    }
+  }
+
   function takePendingSessionRuntimePreferences(
     requestId: string,
   ): PendingSessionRuntimePreferencesRequest | undefined {
@@ -2017,8 +2221,42 @@ export function createZCodeAgentService(
     reason: string;
     refreshRegistry?: boolean;
   }): Promise<void> {
+    return syncAccountProviderConfigToKey({
+      key: params.client,
+      // ZCodeProtocolClient.request 自带结果 schema 校验；按方法名选对应 schema，
+      // 保证原 client 通道的校验行为逐字不变。method 断言收窄：核心内部只会发出
+      // providerUpdateAccountConfig / providerRefreshRegistry 两个已知方法。
+      request: (method, requestParams) =>
+        method === zcodeProtocolMethods.providerRefreshRegistry
+          ? params.client.request(
+              method as ZCodeProtocolClientMethod,
+              requestParams,
+              zcodeProviderRefreshRegistryResultSchema,
+            )
+          : params.client.request(
+              method as ZCodeProtocolClientMethod,
+              requestParams,
+              zcodeProviderUpdateAccountConfigResultSchema,
+            ),
+      reason: params.reason,
+      ...(params.refreshRegistry !== undefined ? { refreshRegistry: params.refreshRegistry } : {}),
+    });
+  }
+
+  /**
+   * fork：账户模型配置同步核心。「request 通道」参数化——host 托管的连接走
+   * ZCodeProtocolClient（自带 schema 校验），host 不托管的连接（ACP 桥的
+   * app-server 子进程）走裸 request + 本地 safeParse，串行化与 revision 记账
+   * 共用同一套 WeakMap 逻辑（键即 clientKey）。
+   */
+  async function syncAccountProviderConfigToKey(params: {
+    key: object;
+    request: (method: string, params: unknown) => Promise<unknown>;
+    reason: string;
+    refreshRegistry?: boolean;
+  }): Promise<void> {
     if (!accountProviderConfigSource) return;
-    const previous = accountConfigSyncByClient.get(params.client) ?? Promise.resolve();
+    const previous = accountConfigSyncByClient.get(params.key) ?? Promise.resolve();
     const current = previous
       .catch(() => {
         // 前一次失败不能阻断后续较新的 Account Config；当前调用会重新尝试。
@@ -2027,27 +2265,32 @@ export function createZCodeAgentService(
         // 排队前异步读取可能晚返回，把旧结果排在新结果之后。读取与交付
         // 共用现有 Client 串行队列；不新增发送屏障，也不按内容 revision 猜测时间先后。
         const snapshot = await accountProviderConfigSource.read();
-        if (accountConfigReceivedRevisionByClient.get(params.client) !== snapshot.revision) {
-          const result = await params.client.request(
-            zcodeProtocolMethods.providerUpdateAccountConfig,
-            {
-              revision: snapshot.revision,
-              basedOnZCodeBuiltinRevision: snapshot.basedOnZCodeBuiltinRevision,
-              // Account 是运行时事实信封，不是磁盘 Provider 规则集合；保持原有协议字典。
-              providers: Object.fromEntries(
-                [...snapshot.providers.entries()].map(([providerId, config]) => [
-                  providerId,
-                  config.toJSON(),
-                ]),
-              ),
-              states: snapshot.states ?? {},
-            },
-            zcodeProviderUpdateAccountConfigResultSchema,
-          );
+        if (accountConfigReceivedRevisionByClient.get(params.key) !== snapshot.revision) {
+          const rawResult = await params.request(zcodeProtocolMethods.providerUpdateAccountConfig, {
+            revision: snapshot.revision,
+            basedOnZCodeBuiltinRevision: snapshot.basedOnZCodeBuiltinRevision,
+            // Account 是运行时事实信封，不是磁盘 Provider 规则集合；保持原有协议字典。
+            providers: Object.fromEntries(
+              [...snapshot.providers.entries()].map(([providerId, config]) => [
+                providerId,
+                config.toJSON(),
+              ]),
+            ),
+            states: snapshot.states ?? {},
+          });
+          // 外部通道没有 zod 校验能力；client 通道已在 request 内校验过，这里
+          // 统一 safeParse 属于幂等二次校验，不改变原通道的错误面。
+          const parsed = zcodeProviderUpdateAccountConfigResultSchema.safeParse(rawResult);
+          if (!parsed.success) {
+            throw new Error(
+              `Account Config 接收回执格式不合法：${parsed.error.issues[0]?.message ?? String(parsed.error)}`,
+            );
+          }
+          const result = parsed.data;
           if (result.receivedRevision !== snapshot.revision) {
             throw new Error("Account Config 接收回执版本与交付版本不一致");
           }
-          accountConfigReceivedRevisionByClient.set(params.client, result.receivedRevision);
+          accountConfigReceivedRevisionByClient.set(params.key, result.receivedRevision);
           logger.info(undefined, "account provider config 已交付到 ZCode agent", {
             providerCount: result.providerCount,
             reason: params.reason,
@@ -2056,19 +2299,23 @@ export function createZCodeAgentService(
           });
         }
         if (params.refreshRegistry) {
-          await params.client.request(
-            zcodeProtocolMethods.providerRefreshRegistry,
-            { reason: params.reason },
-            zcodeProviderRefreshRegistryResultSchema,
-          );
+          const rawRefresh = await params.request(zcodeProtocolMethods.providerRefreshRegistry, {
+            reason: params.reason,
+          });
+          const parsedRefresh = zcodeProviderRefreshRegistryResultSchema.safeParse(rawRefresh);
+          if (!parsedRefresh.success) {
+            throw new Error(
+              `Registry 刷新回执格式不合法：${parsedRefresh.error.issues[0]?.message ?? String(parsedRefresh.error)}`,
+            );
+          }
         }
       });
-    accountConfigSyncByClient.set(params.client, current);
+    accountConfigSyncByClient.set(params.key, current);
     try {
       await current;
     } finally {
-      if (accountConfigSyncByClient.get(params.client) === current) {
-        accountConfigSyncByClient.delete(params.client);
+      if (accountConfigSyncByClient.get(params.key) === current) {
+        accountConfigSyncByClient.delete(params.key);
       }
     }
   }
@@ -3037,6 +3284,38 @@ export function createZCodeAgentService(
               code: -32602,
               protocolRequestId: request.id,
               registeredWorkspaceCount: clientWorkspaces.get(client)?.size ?? 0,
+            });
+          }
+          // 2026-11-23 workspace 归属修复的可诊断性补充：与官方 MCP 分支同形，落 warn
+          // 携带 method/请求 key/该 client 已注册 keys/活跃 runtime，docker logs 直接
+          // 能看到是哪两种 key 形态在打架，而不是只有一句 not owned。
+          {
+            const requestWorkspace = data?.workspace as
+              | { workspacePath?: unknown; workspaceIdentity?: unknown; workspaceKey?: unknown }
+              | undefined;
+            const requestKey =
+              typeof requestWorkspace?.workspaceKey === "string"
+                ? requestWorkspace.workspaceKey
+                : resolveWorkspaceKey({
+                    workspacePath:
+                      typeof requestWorkspace?.workspacePath === "string"
+                        ? requestWorkspace.workspacePath
+                        : "",
+                    ...(typeof requestWorkspace?.workspaceIdentity === "string"
+                      ? { workspaceIdentity: requestWorkspace.workspaceIdentity }
+                      : {}),
+                  });
+            logger.warn(request.trace?.traceId, "请求未通过工作区路由（not owned）", {
+              lane,
+              stage: "workspace-routing",
+              code: -32602,
+              protocolRequestId: request.id,
+              method: request.method,
+              requestWorkspaceKey: requestKey || undefined,
+              requestSessionId: typeof data?.sessionId === "string" ? data.sessionId : undefined,
+              requestTaskId: typeof data?.taskId === "string" ? data.taskId : undefined,
+              registeredWorkspaceKeys: [...(clientWorkspaces.get(client)?.keys() ?? [])],
+              activeRuntimeWorkspaceKeys: [...activeClientsByWorkspaceKey.keys()],
             });
           }
           void client.respondError(request.id, {
@@ -4051,9 +4330,12 @@ export function createZCodeAgentService(
     existingClient?: ZCodeProtocolClient,
   ): Promise<ActiveWorkspaceClient> {
     const workspaceKey = resolveWorkspaceKey(params);
+    // 活跃连接登记的 workspace 同样经归一链（server→CLI workspace 引用一致性不变量）：之后
+    // topic/channel 等内部执行器与 buildWorkspaceRef 读到的登记值对两个入口同形。
+    const registered = normalizeTarget(params);
     const active = activeClientsByWorkspaceKey.get(workspaceKey);
     if (active && isReusableActiveClientEntry(params, active)) {
-      active.workspace = params;
+      active.workspace = registered;
       await active.interactionPreferencesReady;
       return active;
     }
@@ -4065,7 +4347,7 @@ export function createZCodeAgentService(
     // read/write 路径已登记同一 client，必须复用现有 entry，不能把已提升的写能力降回 false。
     const concurrent = activeClientsByWorkspaceKey.get(workspaceKey);
     if (concurrent && isReusableActiveClientEntry(params, concurrent)) {
-      concurrent.workspace = params;
+      concurrent.workspace = registered;
       await concurrent.interactionPreferencesReady;
       return concurrent;
     }
@@ -4073,7 +4355,7 @@ export function createZCodeAgentService(
     const entry: ActiveWorkspaceClient = {
       client,
       modelExecutionEnabled: false,
-      workspace: params,
+      workspace: registered,
       dynamicWorkflowPolicyMode: "disabled",
     };
     activeClientsByWorkspaceKey.set(workspaceKey, entry);
@@ -4190,7 +4472,7 @@ export function createZCodeAgentService(
     const workspaceKey = resolveWorkspaceKey(params);
     const active = activeClientsByWorkspaceKey.get(workspaceKey);
     if (active?.modelExecutionEnabled && isReusableActiveClientEntry(params, active)) {
-      active.workspace = params;
+      active.workspace = normalizeTarget(params);
       return active.client;
     }
 
@@ -4251,7 +4533,7 @@ export function createZCodeAgentService(
     }
     entry.modelExecutionEnabled = true;
     processManager.markReady(params, entry.client);
-    entry.workspace = params;
+    entry.workspace = normalizeTarget(params);
     waitingWorkspaceStartups.delete(workspaceKey);
     logger.info(undefined, "provider/model 就绪，允许 ZCode agent 模型执行", {
       modelId: readiness.modelId,
@@ -4297,7 +4579,7 @@ export function createZCodeAgentService(
       // 观察者路径同样要拒绝 disposed 的 stale entry；清理后按“无运行时”处理，
       // 绝不为观察者拉起新进程（保持 existing-only 语义）。
       if (active && isReusableActiveClientEntry(params, active)) {
-        active.workspace = params;
+        active.workspace = normalizeTarget(params);
         return active.client;
       }
       // runtime available 可能先于原启动调用的 await continuation 到达。这里允许把
@@ -4782,10 +5064,16 @@ export function createZCodeAgentService(
       const offPeakToolEnabled = isOffPeakToolSupported(params);
       // 灰度在 client 就绪时已判定，这里是进程内已解析 promise 的再次 await（不打远端）。
       const dynamicWorkflowFlags = await resolveDynamicWorkflowSessionFlags();
+      // 首发与兼容重试共用同一个归一 target：workspace 引用由归一链的 buildWorkspaceRef 产出。
+      const sessionCreateTarget = normalizeTarget({
+        ...params,
+        offPeakToolEnabled,
+        ...dynamicWorkflowFlags,
+      });
       try {
         const snapshot = await client.request(
           zcodeProtocolMethods.sessionCreate,
-          buildSessionCreateParams({ ...params, offPeakToolEnabled, ...dynamicWorkflowFlags }),
+          buildSessionCreateParams(sessionCreateTarget, buildWorkspaceRef(sessionCreateTarget)),
           zcodeSessionStateSnapshotSchema,
           sessionTraceId ? { trace: { traceId: sessionTraceId } } : undefined,
         );
@@ -4826,7 +5114,8 @@ export function createZCodeAgentService(
         const snapshot = await client.request(
           zcodeProtocolMethods.sessionCreate,
           buildSessionCreateParams(
-            { ...params, offPeakToolEnabled, ...dynamicWorkflowFlags },
+            sessionCreateTarget,
+            buildWorkspaceRef(sessionCreateTarget),
             new Set(compatFields),
           ),
           zcodeSessionStateSnapshotSchema,
@@ -4892,6 +5181,12 @@ export function createZCodeAgentService(
       const offPeakToolEnabled = isOffPeakToolSupported(params);
       // 冷恢复同样按 Host 的灰度判定下发，否则恢复出来的会话会丢掉工作流工具簇。
       const dynamicWorkflowFlags = await resolveDynamicWorkflowSessionFlags();
+      // 冷恢复与兼容重试共用同一个归一 target（同 session/create）。
+      const sessionResumeTarget = normalizeTarget({
+        ...params,
+        offPeakToolEnabled,
+        ...dynamicWorkflowFlags,
+      });
       logger.info(cachedTraceId, "开始请求 ZCode Protocol session/resume", {
         mcpServerCount: getMcpServerCount(params),
         mcpServerNames: getMcpServerNames(params),
@@ -4903,7 +5198,7 @@ export function createZCodeAgentService(
       try {
         const snapshot = await client.request(
           zcodeProtocolMethods.sessionResume,
-          buildSessionResumeParams({ ...params, offPeakToolEnabled, ...dynamicWorkflowFlags }),
+          buildSessionResumeParams(sessionResumeTarget, buildWorkspaceRef(sessionResumeTarget)),
           zcodeSessionStateSnapshotSchema,
         );
         const sessionTraceId = rememberSessionTrace(params, snapshot) ?? cachedTraceId;
@@ -4940,7 +5235,8 @@ export function createZCodeAgentService(
         const snapshot = await client.request(
           zcodeProtocolMethods.sessionResume,
           buildSessionResumeParams(
-            { ...params, offPeakToolEnabled, ...dynamicWorkflowFlags },
+            sessionResumeTarget,
+            buildWorkspaceRef(sessionResumeTarget),
             new Set(compatFields),
           ),
           zcodeSessionStateSnapshotSchema,
@@ -8006,6 +8302,56 @@ export function createZCodeAgentService(
       return conversationQuoteCommentClients.has(client);
     },
 
+    syncAccountProviderConfigToExternalClient(params) {
+      // 与 host 托管连接共用同一核心：串行化按 clientKey 分域、revision 记账、
+      // receivedRevision 一致性校验全部保持一致。S3：结果记安全元数据日志
+      // （reason/errorMessage），配置内容与凭据材料绝不进日志。
+      return syncAccountProviderConfigToKey({
+        key: params.clientKey,
+        request: params.request,
+        reason: params.reason,
+        ...(params.refreshRegistry !== undefined
+          ? { refreshRegistry: params.refreshRegistry }
+          : {}),
+      }).then(
+        () => {
+          logger.info(undefined, "account provider config 已同步到外部 app-server", {
+            reason: params.reason,
+          });
+        },
+        (error: unknown) => {
+          logger.warn(undefined, "account provider config 同步到外部 app-server 失败", {
+            reason: params.reason,
+            errorMessage: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        },
+      );
+    },
+
+    resolveProviderRuntimeHeadersForExternalClient(params) {
+      return resolveProviderRuntimeHeadersForExternalClient(params);
+    },
+
+    async resolveAgentSpawnEnvForExternalClient(context) {
+      // 与 host 进程管理器 spawn agent 用的是同一份 resolveSpawnEnv（node.ts 装配注入，
+      // 内含 provider 配置文件路径 / 代理 / CUA broker / telemetry / 预装工具 PATH），
+      // 保证 ACP 桥拉起的 app-server 与 host 托管的 agent 进程拿到的 env 输入逐字段一致。
+      // S3：结果绝不进日志（env 值含 broker 凭据与用户标识），只记键数量。
+      const spawnEnv =
+        (await options?.resolveSpawnEnv?.({
+          workspacePath: context.workspacePath ?? "",
+          ...(context.workspaceIdentity !== undefined
+            ? { workspaceIdentity: context.workspaceIdentity }
+            : {}),
+          workspaceKey: context.workspaceKey ?? "",
+        })) ?? {};
+      logger.info(undefined, "已为外部 app-server 解析 spawn 环境（键数量）", {
+        envKeyCount: Object.keys(spawnEnv).length,
+      });
+      return spawnEnv;
+    },
+
     disposeAll(): void {
       processManager.disposeAll();
       pluginProcessManager.disposeAll();
@@ -8043,10 +8389,106 @@ export function createZCodeAgentService(
     service.subscribeConversationV4 = (params) =>
       runSessionOperation(sessionTargetOf(params, params.sessionId), () => subscribe(params));
   }
+  // ===== 空闲 agent runtime 回收（Web 直连独立 Server 的清道夫）=====
+  // 只由 server 入口经 getInProcessZCodeAgentIdleRuntimeReclaimer 取用；桌面 / TUI /
+  // 上游 standalone 不取即零行为。订阅副作用也只在 listCandidates 首次见到某个 client
+  // 时发生（trackReclaimClient），工厂装配阶段不产生任何监听或定时器。
+  const lastOperationAtByClient = new WeakMap<ZCodeProtocolClient, number>();
+  function trackReclaimClient(client: ZCodeProtocolClient): void {
+    if (lastOperationAtByClient.has(client)) return;
+    // 首次见到即起算静默期：清道夫晚于进程启动时也能在 QUIET 后收敛，而不是永不回收。
+    lastOperationAtByClient.set(client, Date.now());
+    client.onPendingRequestsDrained(() => {
+      lastOperationAtByClient.set(client, Date.now());
+    });
+  }
+  function hasConversationV4Subscriber(workspaceKey: string): boolean {
+    for (const route of v4SubscriptionRoutes.values()) {
+      if (route.workspaceKey === workspaceKey && route.topic.startsWith("conversation/")) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function readReclaimBlocker(
+    runtime: { workspacePath: string; workspaceIdentity?: string },
+    client: ZCodeProtocolClient,
+  ): string | null {
+    const workspaceKey = resolveWorkspaceKey(runtime);
+    return evaluateIdleReclaimBlocker({
+      sharedRuntime: processManager.isSharedRuntime(runtime),
+      clientDisposed: client.isDisposed,
+      storageStartupWaiting: client.storageStartup.isWaiting,
+      pendingOperationRequestCount: client.pendingOperationRequestCount,
+      lastOperationAtMs: lastOperationAtByClient.get(client),
+      nowMs: Date.now(),
+      quietMs: RECLAIM_QUIET_MS,
+      workspaceStartupStarting: waitingWorkspaceStartups.get(workspaceKey)?.starting !== undefined,
+      hasConversationSubscriber: hasConversationV4Subscriber(workspaceKey),
+    });
+  }
+  inProcessIdleRuntimeReclaimers.set(service, {
+    listCandidates() {
+      const candidates: ZCodeAgentIdleRuntimeCandidate[] = [];
+      for (const entry of processManager.listManagedProcesses()) {
+        if (processManager.isSharedRuntime(entry)) continue;
+        trackReclaimClient(entry.client);
+        const workspaceKey = resolveWorkspaceKey(entry);
+        candidates.push({
+          runtimeKey: `${workspaceKey}:${entry.pid}`,
+          pid: entry.pid,
+          workspacePath: entry.workspacePath,
+          ...(entry.workspaceIdentity ? { workspaceIdentity: entry.workspaceIdentity } : {}),
+          runtime: {
+            workspacePath: entry.workspacePath,
+            ...(entry.workspaceIdentity ? { workspaceIdentity: entry.workspaceIdentity } : {}),
+          },
+        });
+      }
+      return candidates;
+    },
+    async tryReclaim(candidate) {
+      // existing-only：绝不因回收探测拉起 CLI（没有进程时本就无需回收）。
+      // 编排细节（快照比较/同步复查/dispose 前零 await）在模块级 runIdleReclaim，可单测复现竞态。
+      return runIdleReclaim({
+        runtimeKey: candidate.runtimeKey,
+        getClient: () => processManager.getExistingClient(candidate.runtime),
+        readBlocker: (client) => readReclaimBlocker(candidate.runtime, client),
+        getLastOperationAt: (client) => lastOperationAtByClient.get(client),
+        probe: requestIdleReclaimProbe,
+        dispose: () =>
+          service.disposeWorkspace({
+            workspacePath: candidate.workspacePath,
+            ...(candidate.workspaceIdentity
+              ? { workspaceIdentity: candidate.workspaceIdentity }
+              : {}),
+          }),
+      });
+    },
+  });
   // 敏感设置读取不挂在 service 对象上：service 会整体登记进 ServiceCollection 并经 RPC 暴露，
   // ProxyChannel 按属性名分派，所以只放进侧表，由 Window Host 进程内取用。
   inProcessPluginUserOptionsReaders.set(service, {
     readPluginUserOptions: (params) => pluginHostQueries.readPluginUserOptions(params),
+  });
+  // 订阅路由兜底清理（Web 直连独立 Server 连接关闭后的孤儿路由清道夫）：连接关闭时作用域
+  // dispose 对逐条退订是 Promise.allSettled 吞错的，连接都没了之后失败的退订不会被任何路径
+  // 重试，残余路由会被空闲回收误判为「有人在用」（busy reason=subscriber），旧工作区的
+  // agent 进程因此永不回收。只由 server 入口在连接关闭后按 connectionId 精确相等清理；
+  // relay 命名空间化的下游连接 ID 与本表登记的 connectionId 不相等，不在本次兜底范围内。
+  inProcessSubscriptionRouteJanitors.set(service, {
+    forgetConnectionRoutes(connectionId: string) {
+      const counts = { conversation: 0, other: 0 };
+      // 迭代中 delete 安全：Map 迭代器按插入顺序遍历，会跳过迭代期间删除的条目，
+      // 不会漏删或死循环（与上方 clearV4SubscriptionRoutes 同一模式）。
+      for (const route of v4SubscriptionRoutes.values()) {
+        if (route.connectionId !== connectionId) continue;
+        forgetV4SubscriptionRoute(route);
+        if (route.topic.startsWith("conversation/")) counts.conversation += 1;
+        else counts.other += 1;
+      }
+      return counts;
+    },
   });
   return service;
 }
@@ -8064,7 +8506,204 @@ const inProcessPluginUserOptionsReaders = new WeakMap<
 export function getInProcessPluginUserOptionsReader(
   service: IZCodeAgentService,
 ): PluginUserOptionsReader | undefined {
-  return inProcessPluginUserOptionsReaders.get(service);
+  // node.ts 传入的是 wrapAgentService 钩子的返回值（可能是包装层）：与前两张登记表同样先解包。
+  return inProcessPluginUserOptionsReaders.get(unwrapInProcessAgentService(service));
+}
+
+// ===== 空闲 agent runtime 回收（Web 直连独立 Server 的清道夫）=====
+
+/** 最后一次业务请求归零后的静默期：不足即视为 recent-activity，不回收。 */
+export const RECLAIM_QUIET_MS = 60_000;
+/** 回收前 release 探测（session/releaseUnderDirectory）的单请求超时。 */
+export const RECLAIM_PROBE_TIMEOUT_MS = 15_000;
+
+/** 一个待回收候选 runtime 的稳定描述；runtimeKey 形如 workspaceKey:pid。 */
+export interface ZCodeAgentIdleRuntimeCandidate {
+  runtimeKey: string;
+  pid: number;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  /** getExistingClient / disposeWorkspace 使用的 workspace 引用（列表条目原样投影）。 */
+  runtime: { workspacePath: string; workspaceIdentity?: string };
+}
+
+export type ZCodeAgentIdleRuntimeReclaimResult =
+  | { outcome: "reclaimed"; runtimeKey: string; releasedSessions: number }
+  | { outcome: "busy"; runtimeKey: string; reason: string }
+  | { outcome: "unavailable"; runtimeKey: string };
+
+export interface ZCodeAgentIdleRuntimeReclaimer {
+  listCandidates(): ZCodeAgentIdleRuntimeCandidate[];
+  tryReclaim(
+    candidate: ZCodeAgentIdleRuntimeCandidate,
+  ): Promise<ZCodeAgentIdleRuntimeReclaimResult>;
+}
+
+/** evaluateIdleReclaimBlocker 的输入快照；全部字段可独立构造，纯函数可单测。 */
+export interface IdleReclaimBlockerInput {
+  sharedRuntime: boolean;
+  clientDisposed: boolean;
+  storageStartupWaiting: boolean;
+  pendingOperationRequestCount: number;
+  /** 最后一次业务请求归零时刻；undefined 表示清道夫尚未观察到 drain。 */
+  lastOperationAtMs: number | undefined;
+  nowMs: number;
+  quietMs: number;
+  workspaceStartupStarting: boolean;
+  hasConversationSubscriber: boolean;
+}
+
+/**
+ * 空闲回收的阻塞原因判定（同步、纯函数）。返回 null 表示当前可安全回收；
+ * 返回字符串即阻塞原因（busy.reason 的取值，除 probe-failed / cli-busy 外）。
+ */
+export function evaluateIdleReclaimBlocker(input: IdleReclaimBlockerInput): string | null {
+  if (input.sharedRuntime) return "shared-runtime";
+  if (input.clientDisposed || input.storageStartupWaiting) return "starting";
+  if (input.pendingOperationRequestCount > 0) return "in-flight-request";
+  if (
+    input.lastOperationAtMs === undefined ||
+    input.nowMs - input.lastOperationAtMs < input.quietMs
+  ) {
+    return "recent-activity";
+  }
+  if (input.workspaceStartupStarting) return "workspace-startup";
+  if (input.hasConversationSubscriber) return "subscriber";
+  return null;
+}
+
+/**
+ * 以 service 对象身份为键的进程内登记表（本文件三张 WeakMap：敏感设置读取、空闲回收、
+ * 连接路由清理）在查询前先解包：登记的是 createZCodeAgentService 返回的原对象，而取用方
+ * 拿到的可能是包装层（Agent Harness 路由层等）——不解包就查不到条目，功能静默失效。
+ * 只有「声明式」的包装层需要对 ZCODE_AGENT_SERVICE_UNWRAP 返回自己的内层；纯透传的
+ * 包装层（连接作用域、RPC 封堵等对未知属性走 Reflect.get）不需要改动，读取会沿链转发。
+ */
+type AgentServiceWithUnwrap = IZCodeAgentService & {
+  [ZCODE_AGENT_SERVICE_UNWRAP]?: IZCodeAgentService;
+};
+
+/** 逐层解到最里层（上限 8 层，防环）；到头、遇到非对象或自身即停，原样返回停在的那一层。 */
+function unwrapInProcessAgentService(service: IZCodeAgentService): IZCodeAgentService {
+  let current = service as AgentServiceWithUnwrap;
+  for (let depth = 0; depth < 8; depth += 1) {
+    const inner = current[ZCODE_AGENT_SERVICE_UNWRAP];
+    if (typeof inner !== "object" || inner === null || inner === current) break;
+    current = inner as AgentServiceWithUnwrap;
+  }
+  return current;
+}
+
+/**
+ * Web 直连独立 Server 的空闲 runtime 回收入口（清道夫），键是
+ * createZCodeAgentService 返回的对象。server 入口定时消费它把「确定没人在用」的
+ * agent 进程树回收掉；下次访问走既有 getClient 自动重新拉起。与敏感设置读取
+ * （inProcessPluginUserOptionsReaders）同型：不放 service 对象上，避免经 RPC 暴露。
+ */
+const inProcessIdleRuntimeReclaimers = new WeakMap<
+  IZCodeAgentService,
+  ZCodeAgentIdleRuntimeReclaimer
+>();
+
+/** 只由 server 入口的 idleRuntimeReclaimer 调用；其它装配没有条目，返回 undefined。 */
+export function getInProcessZCodeAgentIdleRuntimeReclaimer(
+  service: IZCodeAgentService,
+): ZCodeAgentIdleRuntimeReclaimer | undefined {
+  return inProcessIdleRuntimeReclaimers.get(unwrapInProcessAgentService(service));
+}
+
+/** runIdleReclaim 的依赖集合；全部可注入，编排竞态（drain 刷新静默期）可单测复现。 */
+export interface ZCodeAgentIdleReclaimDeps {
+  /** existing-only：不拉起 CLI，取不到既有进程即 unavailable。 */
+  getClient(): ZCodeProtocolClient | undefined;
+  /** 阻塞原因同步复查；probe 前后各调用一次。 */
+  readBlocker(client: ZCodeProtocolClient): string | null;
+  /** 静默期起算时刻；probe 前后各取一次做快照比较。 */
+  getLastOperationAt(client: ZCodeProtocolClient): number | undefined;
+  probe(client: ZCodeProtocolClient): Promise<ZCodeSessionReleaseUnderDirectoryResult>;
+  dispose(): Promise<void>;
+  runtimeKey: string;
+}
+
+/**
+ * 空闲回收单个 runtime 的编排（tryReclaim 的可测投影）。防竞态链路顺序敏感：
+ * 1. readBlocker 首查命中即返回，不发 probe；
+ * 2. probe 前记录 lastOperationAt 快照——probe 即使走 observation 不续期，await 窗口内
+ *    其它观测请求的 drain 回调仍可能刷新时间戳；快照变化即按 recent-activity 放弃
+ *    （此前 probe 自己触发 drain 把静默期刷成 now，复查永远 recent-activity，回收不可达）；
+ * 3. readBlocker 同步复查；从这次复查到 dispose() 调用之间没有任何 await，
+ *    事件循环不会插入新的业务请求。
+ */
+export async function runIdleReclaim(
+  deps: ZCodeAgentIdleReclaimDeps,
+): Promise<ZCodeAgentIdleRuntimeReclaimResult> {
+  const client = deps.getClient();
+  if (!client) return { outcome: "unavailable", runtimeKey: deps.runtimeKey };
+  const blocker = deps.readBlocker(client);
+  if (blocker) return { outcome: "busy", runtimeKey: deps.runtimeKey, reason: blocker };
+  const lastOperationBefore = deps.getLastOperationAt(client);
+  let released: ZCodeSessionReleaseUnderDirectoryResult;
+  try {
+    released = await deps.probe(client);
+  } catch {
+    return { outcome: "busy", runtimeKey: deps.runtimeKey, reason: "probe-failed" };
+  }
+  if (released.busy.length > 0) {
+    return { outcome: "busy", runtimeKey: deps.runtimeKey, reason: "cli-busy" };
+  }
+  if (deps.getLastOperationAt(client) !== lastOperationBefore) {
+    return { outcome: "busy", runtimeKey: deps.runtimeKey, reason: "recent-activity" };
+  }
+  const recheckBlocker = deps.readBlocker(client);
+  if (recheckBlocker) {
+    return { outcome: "busy", runtimeKey: deps.runtimeKey, reason: recheckBlocker };
+  }
+  await deps.dispose();
+  return {
+    outcome: "reclaimed",
+    runtimeKey: deps.runtimeKey,
+    releasedSessions: released.released.length,
+  };
+}
+
+/** 空闲回收探测：观测语义。不带 lifecycle 时结算会触发 drain、刷新静默期，回收前的复查恒为 recent-activity。 */
+export function requestIdleReclaimProbe(
+  client: Pick<ZCodeProtocolClient, "request">,
+): Promise<ZCodeSessionReleaseUnderDirectoryResult> {
+  return client.request(
+    zcodeProtocolMethods.sessionReleaseUnderDirectory,
+    { directory: "/" },
+    zcodeSessionReleaseUnderDirectoryResultSchema,
+    {
+      timeoutMs: RECLAIM_PROBE_TIMEOUT_MS,
+      invalidateConnectionOnTimeout: false,
+      lifecycle: "observation",
+    },
+  );
+}
+
+/**
+ * 连接关闭后的订阅路由兜底清理，键是 createZCodeAgentService 返回的对象。连接关闭时
+ * 作用域 dispose 的逐条退订用 Promise.allSettled 吞错，失败的退订不会被任何路径重试，
+ * 残余路由会被空闲回收误判为「有人在用」（busy reason=subscriber），旧工作区的 agent
+ * 进程因此永不回收。与敏感设置读取（inProcessPluginUserOptionsReaders）同型：不放
+ * service 对象上，避免经 RPC 暴露。
+ */
+export interface ZCodeAgentSubscriptionRouteJanitor {
+  /** 连接关闭后，按 connectionId 清掉仍留在路由表里的残余订阅；返回按类别计数。 */
+  forgetConnectionRoutes(connectionId: string): { conversation: number; other: number };
+}
+
+const inProcessSubscriptionRouteJanitors = new WeakMap<
+  IZCodeAgentService,
+  ZCodeAgentSubscriptionRouteJanitor
+>();
+
+/** 只由 server 入口的连接关闭处理调用；其它装配没有条目，返回 undefined。 */
+export function getInProcessZCodeAgentSubscriptionRouteJanitor(
+  service: IZCodeAgentService,
+): ZCodeAgentSubscriptionRouteJanitor | undefined {
+  return inProcessSubscriptionRouteJanitors.get(unwrapInProcessAgentService(service));
 }
 
 function sessionTargetOf(

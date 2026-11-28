@@ -260,20 +260,20 @@ Events：
 Parent：当前 Turn；通常与触发它的 Step 同属 Turn，但不是 Step 的“错误恢复字段”。内部模型请求
 作为 Child Call/Attempt。
 
-| 专属字段                                                  | 类型     | 含义                            |
-| --------------------------------------------------------- | -------- | ------------------------------- |
-| `zcode.context_compaction.trigger`                        | enum     | Contracts 中的 `CompactTrigger` |
-| `zcode.context_compaction.phase`                          | enum     | Contracts 中的 `CompactPhase`   |
-| `zcode.context_compaction.model_mode`                     | enum     | `streaming` / `non_streaming`   |
-| `zcode.context_compaction.outer_attempt`                  | integer? | 外层恢复尝试序号                |
-| `zcode.context_compaction.max_attempts`                   | integer? | 外层最大尝试数                  |
-| `zcode.context_compaction.triggering_step_index`          | integer? | 触发压缩的 Step 序号            |
-| `zcode.context_compaction.recovered_from_logical_call_id` | string?  | 恢复来源 Call ID                |
+| 专属字段                                                  | 类型     | 含义                                                           |
+| --------------------------------------------------------- | -------- | -------------------------------------------------------------- |
+| `zcode.context_compaction.trigger`                        | enum     | Contracts 中的 `CompactTrigger`                                |
+| `zcode.context_compaction.phase`                          | enum     | Contracts 中的 `CompactPhase`                                  |
+| `zcode.context_compaction.model_mode`                     | enum     | `streaming` / `non_streaming`                                  |
+| `zcode.context_compaction.outer_attempt`                  | integer? | 外层恢复尝试序号                                               |
+| `zcode.context_compaction.max_attempts`                   | integer? | 外层最大尝试数                                                 |
+| `zcode.context_compaction.triggering_step_index`          | integer? | 触发压缩的 Step 序号                                           |
+| `zcode.context_compaction.recovered_from_logical_call_id` | string?  | 恢复来源 Call ID                                               |
 | `zcode.context_compaction.input_tokens`                   | number?  | Auto / Reactive 触发压缩时的当前 provider-visible 上下文 Token |
-| `zcode.context_compaction.output_tokens`                  | number?  | 压缩输出 Token                  |
-| `zcode.context_compaction.policy_context_window_tokens`   | number?  | Auto / Reactive 本次执行模型使用的策略上下文窗口 |
-| `zcode.context_compaction.threshold_tokens`               | number?  | Auto Compact 本次决策使用的触发阈值；其他触发类型可省略 |
-| `zcode.context_compaction.token_source`                   | enum?    | `estimate` / `provider_usage`；说明 `input_tokens` 的来源 |
+| `zcode.context_compaction.output_tokens`                  | number?  | 压缩输出 Token                                                 |
+| `zcode.context_compaction.policy_context_window_tokens`   | number?  | Auto / Reactive 本次执行模型使用的策略上下文窗口               |
+| `zcode.context_compaction.threshold_tokens`               | number?  | Auto Compact 本次决策使用的触发阈值；其他触发类型可省略        |
+| `zcode.context_compaction.token_source`                   | enum?    | `estimate` / `provider_usage`；说明 `input_tokens` 的来源      |
 
 ```text
 outcome = completed | discarded | failed | cancelled | abandoned
@@ -310,19 +310,19 @@ failure_stage = schedule | execute | commit | unhandled
 
 ### 10.1 Operation 目录
 
-| Operation                         | 含义                      | 入口类别       |
-| --------------------------------- | ------------------------- | -------------- |
-| `goal_completion_verification`    | Goal 完成验证             | system-sidecar |
-| `goal_title_generation`           | Goal 标题生成             | system-sidecar |
-| `project_memory_extract`          | Project Memory 提取       | system-sidecar |
-| `project_memory_dream`            | Project Memory Dream/整理 | system-sidecar |
-| `project_memory_recall`           | Project Memory 召回       | system-sidecar |
-| `session_title_generation`        | Session 标题生成          | system-sidecar |
-| `tool_internal_model_call`        | 未单列的 Tool 内模型工作  | tool/system    |
-| `web_fetch_processing`            | Web Fetch 内容处理        | tool           |
-| `web_search`                      | Web Search 模型请求       | tool           |
-| `workspace_git_commit_message`    | Git Commit Message 生成   | system-sidecar |
-| `workspace_generate_text`         | Workspace 通用文本生成    | system-sidecar |
+| Operation                      | 含义                      | 入口类别       |
+| ------------------------------ | ------------------------- | -------------- |
+| `goal_completion_verification` | Goal 完成验证             | system-sidecar |
+| `goal_title_generation`        | Goal 标题生成             | system-sidecar |
+| `project_memory_extract`       | Project Memory 提取       | system-sidecar |
+| `project_memory_dream`         | Project Memory Dream/整理 | system-sidecar |
+| `project_memory_recall`        | Project Memory 召回       | system-sidecar |
+| `session_title_generation`     | Session 标题生成          | system-sidecar |
+| `tool_internal_model_call`     | 未单列的 Tool 内模型工作  | tool/system    |
+| `web_fetch_processing`         | Web Fetch 内容处理        | tool           |
+| `web_search`                   | Web Search 模型请求       | tool           |
+| `workspace_git_commit_message` | Git Commit Message 生成   | system-sidecar |
+| `workspace_generate_text`      | Workspace 通用文本生成    | system-sidecar |
 
 `agent_step` 和 `context_compaction` 也属于 `AgentTelemetryOperation`，但有专属父 Span，不作为
 Detached Start 的 operation。

@@ -59,9 +59,10 @@ export async function markWebRemoteControlBridgeTaskRead({
     target: {
       taskId: bridge.initialTaskId,
       workspacePath: bridge.workspacePath,
-      ...(bridge.kind === "remote" && bridge.workspaceIdentity
-        ? { workspaceIdentity: bridge.workspaceIdentity }
-        : {}),
+      // 2026-11-23 workspace 归属修复：standalone server 的 local bridge 也带
+      // workspaceIdentity（与树上任务投影同构），已读写入必须按同一 identity 寻址，
+      // 否则 path key 与任务行的 identity key 分裂。旧桌面无 identity 时省略。
+      ...(bridge.workspaceIdentity ? { workspaceIdentity: bridge.workspaceIdentity } : {}),
       expectedUnreadAt,
     },
   });

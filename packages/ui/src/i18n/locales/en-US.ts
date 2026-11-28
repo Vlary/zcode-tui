@@ -350,6 +350,8 @@ const enUS: Record<string, string> = {
   "project.connectAndBrowse": "Connect and choose folder",
   "project.hostRemoved": "This device was removed from the project list. Select a device again.",
   "project.connectionUnavailable": "This device is unavailable. Reconnect it in settings.",
+  "project.remoteSingleRootRequired":
+    "Projects on this host support a single folder only. Remove extra folders and retry.",
   "project.addRemoteDevice": "Add remote device…",
   "project.deviceStatus.online": "Online",
   "project.deviceStatus.offline": "Offline",
@@ -1437,6 +1439,7 @@ const enUS: Record<string, string> = {
   "quickPick.command.togglePreview": "Toggle preview",
   "quickPick.command.addTerminalTab": "Add terminal tab",
   "quickPick.command.addBrowserTab": "Add browser tab",
+  "quickPick.command.openWebBrowserControl": "Open agent browser panel",
   "quickPick.command.addReviewTab": "Add review tab",
   "quickPick.command.toggleSidePane": "Toggle panel",
   "quickPick.command.toggleBrowserPanel": "Show/hide browser panel",
@@ -1997,6 +2000,24 @@ const enUS: Record<string, string> = {
   "browser.permission.wantsToUse": "wants to use",
   "browser.permission.siteInfo": "View site information",
   "browser.permission.settings": "Site permissions",
+  "webBrowserControl.addressPlaceholder": "Enter a URL to open",
+  "webBrowserControl.newTab": "New tab",
+  "webBrowserControl.refresh": "Refresh status",
+  "webBrowserControl.tabs": "Tabs",
+  "webBrowserControl.empty":
+    "The agent has not opened a page yet. The live screenshot appears once browser-use starts; click, scroll and type on it.",
+  "webBrowserControl.loading": "Reading browser status…",
+  "webBrowserControl.unavailable": "Browser control unavailable",
+  "webBrowserControl.notEnabled": "Browser control is not enabled in this server build.",
+  "webBrowserControl.noSession":
+    "No agent browser session observed yet; the page appears here once the agent uses browser-use.",
+  "webBrowserControl.noTabs":
+    "No operable tab yet: clicks, scrolling and key input are not forwarded. Open a page from the address bar above.",
+  "webBrowserControl.viewportMismatch":
+    "Screenshot size does not match the page viewport; click coordinates may be off. Please report this instead of trusting clicks on this panel.",
+  "webBrowserControl.toggle": "Toggle the agent browser panel",
+  "webBrowserControl.screenshotFailed": "Failed to capture screenshot",
+  "webBrowserControl.commandRejected": "Command rejected",
   "browser.permission.close": "Close",
   "browser.permission.saved":
     "Permissions updated. Reload the page to apply changes to active resources.",
@@ -2253,6 +2274,8 @@ const enUS: Record<string, string> = {
   "sidePane.launcher.terminal": "Run commands and view output.",
   "sidePane.launcher.browser": "Browse websites and preview apps.",
   "sidePane.launcher.developer-tools": "Inspect and debug the app.",
+  "sidePane.webBrowserControl": "Agent browser",
+  "sidePane.launcher.webBrowserControl": "View and drive the agent's headless browser.",
   "sidePane.launcher.viewAllPlugins": "View all plugins",
   "sidePane.launcher.empty": "No recommended app plugins yet",
   "sidePane.openFile": "Open file",
@@ -3268,6 +3291,23 @@ const enUS: Record<string, string> = {
     "Web remote control mode can only open workspaces that are already open in the current desktop window.",
   "webRemoteControl.failure.unexpectedError":
     "Could not start mobile remote control. Try again from desktop.",
+  "phonePairing.menuTitle": "Pair phone",
+  "phonePairing.title": "Pair phone",
+  "phonePairing.description":
+    "Scan the QR code to connect your phone to this server and control the workspace remotely.",
+  "phonePairing.notEnabled": "Not enabled (zcode web --remote)",
+  "phonePairing.waiting": "Waiting for phone to scan…",
+  "phonePairing.paired": "Paired",
+  "phonePairing.device": "Device: {name}",
+  "phonePairing.qrAlt": "Phone pairing QR code",
+  "phonePairing.error": "Pairing service is unavailable. Try again later.",
+  "phonePairing.switch.label": "Allow phone pairing",
+  "phonePairing.switch.description":
+    "Turning this off disconnects paired phones and stops accepting new pairings. After turning it back on, previously paired phones can reconnect directly; the pairing code stays the same.",
+  "phonePairing.switch.offHint": "Phone pairing is turned off.",
+  "phonePairing.switch.enabledToast": "Phone pairing enabled",
+  "phonePairing.switch.disabledToast": "Phone pairing disabled",
+  "phonePairing.switch.denied": "Could not change the phone pairing switch",
   "webRemoteControl.copyLink": "Copy link",
   "webRemoteControl.copyLink.copied": "Remote control link copied",
   "webRemoteControl.copyLinkFailed": "Could not copy remote control link: {error}",
@@ -4259,6 +4299,126 @@ const enUS: Record<string, string> = {
   "resourceManager.storage.confirmDescription.backups":
     "These copies allow recovery if an upgrade or migration goes wrong; deleting them cannot be undone.",
   "settings.browser.title": "Browser Use",
+  "settings.acp.title": "ACP Access",
+  "settings.acp.loading": "Loading ACP endpoint status…",
+  "settings.acp.unavailable":
+    "ACP access is not available on this deployment (Web standalone server only; set ZCODE_SERVER_ACP=1 in the server environment to enable).",
+  "settings.acp.control.title": "Enable ACP access",
+  "settings.acp.control.description":
+    "Allow Agent Client Protocol clients such as Zed to connect to this server over WebSocket and drive its zcode agent. Each connection gets a dedicated agent subprocess that is reclaimed on disconnect.",
+  "settings.acp.toggle.enabledToast": "ACP access enabled",
+  "settings.acp.toggle.disabledToast": "ACP access disabled; all connections closed",
+  "settings.acp.toggle.denied":
+    "Rejected by the server: the ACP endpoint is not configured (set ZCODE_SERVER_ACP=1 in the deployment environment) or the request failed a security check.",
+  "settings.acp.status.connections": "Active connections",
+  "settings.acp.status.bundleMissing":
+    "zcode.cjs runtime not found (ZCODE_CLI_BUNDLE is unset and auto-detection failed); connections can open, but creating sessions will fail.",
+  "settings.acp.runtimeNote":
+    "This switch only affects the current server process; after a restart the deployment environment variable ZCODE_SERVER_ACP takes precedence.",
+  "settings.acp.connect.section": "Client access",
+  "settings.acp.connect.title": "Endpoint and authentication",
+  "settings.acp.connect.description":
+    "Point your ACP client (e.g. Zed's ACP agent configuration) at the WebSocket endpoint below.",
+  "settings.acp.connect.tokenRequired":
+    "This server requires an access token: append ?token=<token> to the URL (equivalent to an HTTP Bearer token; browser WebSockets cannot send custom headers).",
+  "settings.acp.connect.noToken":
+    "No access token is configured: connections need no token. Make sure the port is only exposed on a trusted network.",
+  "settings.acp.connect.capabilities":
+    "Supports the ACP v1 session lifecycle: create, load history, resume, list, fork, delete and close, plus mode and model switching, image input, and tool call details (the files involved and the changes made). Capabilities are negotiated automatically during the client handshake, so no manual configuration is needed. Tool permission requests are relayed to the client for confirmation, and questions are relayed too when the client supports it; file reads, writes and commands are executed by ZCode itself and do not rely on the client's filesystem or terminal capabilities.",
+  "settings.acp.connect.stdio.title": "Command-line access",
+  "settings.acp.connect.stdio.description":
+    "On the machine running the ZCode CLI, let an ACP-capable editor or tool (such as Zed's ACP agent configuration) launch it directly over stdio:",
+  "settings.acp.connect.stdio.command": "zcode acp",
+  "settings.acp.connect.stdio.note":
+    "This command-line route bypasses this server: it is unaffected by the switch and access token above, and uses the ZCode account signed in on this machine (zcode login) or a custom model provider configured locally.",
+  "settings.agentHarness.title": "Agent Harness",
+  "settings.agentHarness.loading": "Loading Agent Harness configuration…",
+  "settings.agentHarness.notConfigured": "Agent Harness is not enabled on this server.",
+  "settings.agentHarness.requestFailed": "Failed to load the configuration.",
+  "settings.agentHarness.retry": "Retry",
+  "settings.agentHarness.needsToken.title": "Management unavailable",
+  "settings.agentHarness.needsToken.reason.remote":
+    "The request comes from a non-local address (with container port mapping, access from the host is also treated as remote).",
+  "settings.agentHarness.needsToken.reason.loopback":
+    "The request comes from this machine, but the server requires an access token.",
+  "settings.agentHarness.needsToken.reason.unknown": "The request source could not be determined.",
+  "settings.agentHarness.needsToken.fixToken":
+    "Configure an access token for the server (environment variable ZCODE_SERVER_AUTH_TOKEN).",
+  "settings.agentHarness.needsToken.fixLan":
+    "Set ZCODE_AGENT_HARNESS_MANAGE_ALLOW_LAN=1 to explicitly allow anyone on the LAN to manage harnesses. (Note: a harness configuration is equivalent to executing arbitrary commands as the server process.)",
+  "settings.agentHarness.status.enabledCount": "{count} enabled",
+  "settings.agentHarness.status.instances": "{count} running instances",
+  "settings.agentHarness.restartRequired":
+    "Configuration saved; a server restart is required for it to take effect. Refresh the page after restarting.",
+  "settings.agentHarness.empty": "No harness configured yet",
+  "settings.agentHarness.emptyHint":
+    "Add an external agent (e.g. Claude Code) so new sessions can run tasks with it.",
+  "settings.agentHarness.add": "Add Harness",
+  "settings.agentHarness.row.argsCount": "{count} args",
+  "settings.agentHarness.enabled": "Enabled",
+  "settings.agentHarness.disabled": "Disabled",
+  "settings.agentHarness.edit": "Edit",
+  "settings.agentHarness.test": "Test connection",
+  "settings.agentHarness.testing":
+    "Testing… The first start downloads packages from the network and may take a minute or two.",
+  "settings.agentHarness.delete": "Delete",
+  "settings.agentHarness.testOk":
+    "Connected{agentPart} · protocol version {protocolVersion} · {durationMs} ms",
+  "settings.agentHarness.testFail": "Connection failed: {message}",
+  "settings.agentHarness.loginMethod": "Login method: {name} — {description}",
+  "settings.agentHarness.loginMethod.nameOnly": "Login method: {name}",
+  "settings.agentHarness.loginHint.generic":
+    "Sign-in must be completed on the machine running the ZCode server, as the user running the service; see each tool's official docs for details.",
+  "settings.agentHarness.loginHint.genericShort":
+    "Sign-in must be completed on the machine running the ZCode server.",
+  "settings.agentHarness.loginHint.claudeCode":
+    "Sign-in usually happens on the machine running the ZCode server: run `claude` and follow the prompts (this adapter reuses the Claude Code CLI login state).",
+  "settings.agentHarness.loginHint.geminiCli":
+    "Sign-in usually happens on the server machine: run `gemini` and follow the prompts, or set the GEMINI_API_KEY environment variable for this harness.",
+  "settings.agentHarness.loginHint.codex":
+    "Sign-in usually happens on the server machine: run `codex login`, or set the CODEX_API_KEY / OPENAI_API_KEY environment variables.",
+  "settings.agentHarness.loginHint.opencode": "Run `opencode auth login` to sign in.",
+  "settings.agentHarness.editor.envLineError.missingValue": "Line {line}: expected KEY=VALUE",
+  "settings.agentHarness.editor.envLineError.invalidKey":
+    "Line {line}: variable names may only contain letters, digits and underscores, and cannot start with a digit",
+  "settings.agentHarness.deleteConfirm.title": "Delete harness",
+  "settings.agentHarness.deleteConfirm.body": 'Delete "{name}"? This takes effect immediately.',
+  "settings.agentHarness.saved": "Saved",
+  "settings.agentHarness.savedRestart":
+    "Saved; a server restart is required for it to take effect. Refresh the page after restarting.",
+  "settings.agentHarness.deleted": "Deleted",
+  "settings.agentHarness.editor.addTitle": "Add Harness",
+  "settings.agentHarness.editor.editTitle": "Edit Harness",
+  "settings.agentHarness.editor.loading": "Loading configuration…",
+  "settings.agentHarness.editor.id": "ID",
+  "settings.agentHarness.editor.idHint":
+    "Lowercase letters, digits and hyphens; must start with a letter or digit, up to 64 characters.",
+  "settings.agentHarness.editor.idInvalid": "Invalid ID format",
+  "settings.agentHarness.editor.idRequired": "ID is required.",
+  "settings.agentHarness.editor.commandRequired": "Command is required.",
+  "settings.agentHarness.editor.name": "Name",
+  "settings.agentHarness.editor.nameHint": "Optional; defaults to the ID.",
+  "settings.agentHarness.editor.command": "Command",
+  "settings.agentHarness.editor.commandHint":
+    "An absolute path, or a command name resolvable via PATH.",
+  "settings.agentHarness.editor.args": "Arguments",
+  "settings.agentHarness.editor.argsHint": "One argument per line.",
+  "settings.agentHarness.editor.enabled": "Enabled",
+  "settings.agentHarness.editor.envSaved": "{key} · configured (value hidden)",
+  "settings.agentHarness.editor.envSavedHint":
+    "Saved environment variables (values are never shown)",
+  "settings.agentHarness.editor.envRemove": "Remove",
+  "settings.agentHarness.editor.envRestore": "Restore",
+  "settings.agentHarness.editor.envAdd": "Add variables",
+  "settings.agentHarness.editor.envAddHint": "One KEY=VALUE per line",
+  "settings.agentHarness.editor.envEditHint":
+    "Saved environment variable values are never shown; after saving, test the connection from the list using the saved configuration.",
+  "settings.agentHarness.editor.presets": "Presets",
+  "settings.agentHarness.editor.presetsHint":
+    "Preset launch commands have each been verified. The first start downloads packages from npm (it can take a while); you can also install globally and use the bare command name instead. The npx -y in the presets auto-confirms the package installation without asking. Claude Code, Gemini CLI and Codex must be signed in on the server's host environment first.",
+  "settings.agentHarness.editor.save": "Save",
+  "settings.agentHarness.editor.cancel": "Cancel",
+  "settings.agentHarness.error.requestFailed": "Request failed: {message}",
   "settings.browser.control.title": "Enable built-in browser control",
   "settings.browser.control.description":
     "Enable the official Browser Use plugin so new sessions can access and control web pages in the built-in browser.",
@@ -6472,6 +6632,8 @@ const enUS: Record<string, string> = {
   "chat.placeholder.newTask":
     "Ask ZCode anything, @ to add context, / for commands or capabilities",
   "chat.placeholder.newTaskMobile": "Ask ZCode anything…",
+  "chat.placeholder.harness": "Ask {name}",
+  "chat.placeholder.harnessMobile": "Ask {name}…",
   "chat.placeholder.followUpAsk": "Ask for follow-up changes",
   "chat.placeholder.followUpQueue": "Keep typing to queue follow-up changes",
   "chat.placeholder.loading": "Initializing task...",
@@ -6768,6 +6930,30 @@ const enUS: Record<string, string> = {
   "chat.modelSwitch.contextWindowGuard.stillTooLarge":
     "After compression, the context used by this conversation is still larger than the target model's available context after reserving maximum output. Model switching was canceled.",
   "chat.toolbar.mode.label": "Switch mode",
+  // Composer's agent switcher (ZCode built-in / external Agent Harness)
+  "chat.toolbar.agent.label": "Agent",
+  "chat.toolbar.agent.zcode": "ZCode (built-in)",
+  "chat.toolbar.agent.unavailable": "Unavailable",
+  "chat.toolbar.agent.fixedAfterCreate": "Cannot switch after the session is created",
+  "chat.toolbar.agent.managedInSettings": "Manage in Settings → Agent Harness",
+  "chat.harness.attachmentsUnsupported":
+    "This agent doesn't support attachments. Remove them before sending.",
+  "chat.harness.selectedUnavailable": "The selected agent is unavailable. Choose another one.",
+  "chat.harness.rejectedWithAgent": "{agent}: {reason}",
+  "chat.harness.worktreeConflict":
+    "External agents can't run in a worktree yet. Turn off the worktree option first.",
+  "chat.harness.options.button": "Options",
+  "chat.harness.options.group.model": "Model",
+  "chat.harness.options.group.thoughtLevel": "Reasoning effort",
+  "chat.harness.options.group.speed": "Speed",
+  "chat.harness.options.group.modelConfig": "Model config",
+  "chat.harness.options.group.mode": "Mode",
+  "chat.harness.options.group.other": "Other",
+  "chat.harness.options.on": "On",
+  "chat.harness.options.off": "Off",
+  "chat.harness.optionFailed": "{agent}: {reason}",
+  "chat.harness.optionBusy": "Too many changes in a row. Try again.",
+  "chat.harness.searchHint": "Type to search commands",
   // CUA composer entry button
   "chat.toolbar.computerUse.label": "Computer Use",
   "chat.toolbar.computerUse.tooltip.idle":
@@ -8507,6 +8693,7 @@ const enUS: Record<string, string> = {
   // ---- Scheduled tasks / Automations ----
   "taskList.cronTaskLabel": "Scheduled task",
   "taskList.offPeakTaskLabel": "Idle-time task",
+  "taskList.harnessTaskLabel": "Agent: {name}",
   "taskList.workflowRun.ariaLabel": "Workflow run {name}: {status}",
   "taskList.workflowRun.moreRuns": "+{count} more",
   "taskList.workflowRun.moreStations": "+{count}",

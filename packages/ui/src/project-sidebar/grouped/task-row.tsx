@@ -5,7 +5,16 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { UniqueIdentifier } from "@dnd-kit/core";
 import { isCronTask, isOffPeakTask } from "@zcode/shared";
-import { ArrowUpToLine, Clock, GitBranch, ListTree, LoaderCircle, Moon, X } from "lucide-react";
+import {
+  ArrowUpToLine,
+  BotIcon,
+  Clock,
+  GitBranch,
+  ListTree,
+  LoaderCircle,
+  Moon,
+  X,
+} from "lucide-react";
 import { formatWorktreeLabel } from "@/managed-worktrees/index.js";
 import { cn } from "@/components/lib/utils.js";
 import { Badge } from "@/components/ui/badge.js";
@@ -132,6 +141,14 @@ function GroupedTaskRowComponent({
   const isTaskOffPeak = isOffPeakTask(task);
   // worktree 标识只读任务的 worktree 根目录（tasks-index worktree_root，docs/git/worktree.md §3.7）。
   const worktreeLabel = formatWorktreeLabel(intl, task.worktreeRoot);
+  // harness 身份标记与 cron/off-peak 同类（ZCodeTaskMeta.harness）；名称缺省回退 id。
+  const taskHarness = task.harness;
+  const taskHarnessLabel = taskHarness
+    ? intl.formatMessage(
+        { id: "taskList.harnessTaskLabel" },
+        { name: taskHarness.name ?? taskHarness.id },
+      )
+    : null;
   const statusDotClassName =
     leadingIndicator === "error"
       ? "bg-destructive"
@@ -221,6 +238,14 @@ function GroupedTaskRowComponent({
               <Moon
                 data-off-peak-task-icon="true"
                 aria-label={intl.formatMessage({ id: "taskList.offPeakTaskLabel" })}
+                className="size-3.5 shrink-0"
+              />
+            ) : null}
+            {!hasPendingInteraction && taskHarness && taskHarnessLabel ? (
+              // 与 cron/off-peak 身份图标同款属性面：LucideProps 无 title，hover 语义由 aria-label 承担。
+              <BotIcon
+                data-harness-task-icon="true"
+                aria-label={taskHarnessLabel}
                 className="size-3.5 shrink-0"
               />
             ) : null}
@@ -437,6 +462,13 @@ function GroupedTaskRowComponent({
                 <Moon
                   data-off-peak-task-icon="true"
                   aria-label={intl.formatMessage({ id: "taskList.offPeakTaskLabel" })}
+                  className="size-3.5 shrink-0"
+                />
+              ) : null}
+              {!hasPendingInteraction && taskHarness && taskHarnessLabel ? (
+                <BotIcon
+                  data-harness-task-icon="true"
+                  aria-label={taskHarnessLabel}
                   className="size-3.5 shrink-0"
                 />
               ) : null}

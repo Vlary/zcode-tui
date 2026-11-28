@@ -4,8 +4,10 @@ import { basename, isAbsolute, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { pauseAutomationsForArchivedTask } from "#src/session/automationRepo.js";
 import {
+  buildRemoteHostWorkspaceIdentity,
   generateTraceId,
   isRemoteWorkspaceIdentity,
+  remoteHostIdFromWorkspaceIdentity,
   resolveWorkspaceKey,
   ZCODE_AGENT_PROVIDER,
 } from "@zcode/shared";
@@ -29,6 +31,7 @@ import type { ProjectDataRepositoryContract } from "#src/project-storage/purge/c
 import {
   assertRemoteProjectRoots,
   assertRemoteTaskDirectories,
+  type HostOwnerScope,
 } from "#src/project-storage/remote-policy.js";
 
 const executionDirectoriesSchema = z.array(z.string().min(1)).max(256);
@@ -118,6 +121,7 @@ function resolveDirectories(
   db: DatabaseSync,
   task: ProjectTaskRef,
   ownerHostId = "local",
+  ownerScope?: HostOwnerScope,
 ): ProjectDirectories {
   const row = readTask(db, task);
   // 旧远端影子行仍可能保留；行与项目一致不代表当前 Host 有权加载其目录。
@@ -147,6 +151,7 @@ function resolveDirectories(
     typeof row?.execution_directories === "string"
       ? executionDirectoriesSchema.parse(JSON.parse(row.execution_directories))
       : [],
+    ownerScope,
   );
   return {
     workspacePath,
@@ -162,6 +167,24 @@ function resolveDirectories(
         ? executionDirectoriesSchema.parse(JSON.parse(row.execution_directories))
         : (project?.roots.map((root) => root.rootPath).filter((path) => path !== cwd) ?? []),
   };
+}
+
+/**
+ * 远程 Host 行的 workspaceIdentity 投影补齐（2026-11-22 分组修复·方案A）：
+ * 任务摄入链（taskIndexRepo / reserveCreatedTask）在 meta.workspaceIdentity 为空时落库
+ * workspace_identity=null、workspace_key=路径，而 admitTaskIdentity / ensureHost 又按
+ * ownerHostId 盖 host_id=remote:server:*，形成「远程 hostId + 无 identity」的行。
+ * task-groups.admit 的 refine（remoteHostIdFromWorkspaceIdentity(identity) ?? "local")
+ * === hostId）会拒绝这种 ref，SessionPane placement 也因 groupTaskKey 身份键分裂而
+ * created-task-unavailable。这里在投影出口补回与 host_id 一致的稳定 identity；
+ * 只补投影、不改存储格式（写入侧统一需迁移 workspace_key，另行评估）。
+ * hostId 必须能通过 identity 模块的解析校验（等价 buildRemoteHostWorkspaceIdentity
+ * 的内部不变式），local / 脏值保持原投影，不在读取路径抛错。
+ */
+function backfillRemoteHostIdentity(hostId: string, workspacePath: string): string | undefined {
+  return remoteHostIdFromWorkspaceIdentity(`${hostId}:/`) === hostId
+    ? buildRemoteHostWorkspaceIdentity(hostId, workspacePath)
+    : undefined;
 }
 
 function readTasks(db: DatabaseSync): ProjectTask[] {
@@ -189,7 +212,7 @@ function readTasks(db: DatabaseSync): ProjectTask[] {
             ? String(row.workspace_identity)
             : isRemoteWorkspaceIdentity(String(row.workspace_key))
               ? String(row.workspace_key)
-              : undefined,
+              : backfillRemoteHostIdentity(String(row.host_id), String(row.root_path)),
         title: String(row.title_overridden === 1 ? row.title : (row.cli_title ?? "")),
         titleOverridden: row.title_overridden === 1 || row.cli_title_source === "custom",
         createdAt: Number(row.cli_created_at),
@@ -214,6 +237,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
   constructor(
     private readonly db: DatabaseSync,
     private readonly ownerHostId?: string,
+    private readonly ownerScope?: HostOwnerScope,
   ) {}
 
   archiveInactive(input: AutoArchiveInput): ProjectTaskRef[] {
@@ -266,14 +290,22 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
         SELECT task_id AS taskId,workspace_path AS workspacePath,workspace_identity AS workspaceIdentity,host_id AS hostId
         FROM tasks WHERE host_id=? AND (deleted=1 OR coalesce(cli_deleted,0)=1)`)
               .all(this.ownerHostId ?? "local")
-              .map((row) => ({
-                taskId: String(row.taskId),
-                workspacePath: String(row.workspacePath),
-                hostId: String(row.hostId),
-                ...(typeof row.workspaceIdentity === "string"
-                  ? { workspaceIdentity: row.workspaceIdentity }
-                  : {}),
-              })),
+              .map((row) => {
+                const hostId = String(row.hostId);
+                const workspacePath = String(row.workspacePath);
+                // 远程 Host 删除行与 readTasks 同源的 identity 缺落（见 backfillRemoteHostIdentity
+                // 注释）：admit/move 的 resolveTasks 会把 deletedTasks 当事实匹配，需同样补齐。
+                const workspaceIdentity =
+                  typeof row.workspaceIdentity === "string"
+                    ? row.workspaceIdentity
+                    : backfillRemoteHostIdentity(hostId, workspacePath);
+                return {
+                  taskId: String(row.taskId),
+                  workspacePath,
+                  hostId,
+                  ...(workspaceIdentity ? { workspaceIdentity } : {}),
+                };
+              }),
           }
         : {}),
       tasks:
@@ -295,7 +327,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       if (old && old.hostId !== hostId) throw new Error("project.cross-host-move");
       if (input.hostId && input.hostId !== hostId) throw new Error("project.host-immutable");
       const roots = [...new Set(input.roots ?? old?.roots.map((root) => root.rootPath) ?? [])];
-      assertRemoteProjectRoots(this.ownerHostId, roots, old);
+      assertRemoteProjectRoots(this.ownerHostId, roots, old, this.ownerScope);
       if (input.reuseExistingRoot) {
         if (hostId !== "local" || old || roots.length !== 1)
           throw new Error("project.invalid-directory-open");
@@ -377,7 +409,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       if (project.hostId !== (this.ownerHostId ?? "local"))
         throw new Error("project.cross-host-move");
       if (project.deleted) throw new Error("project.deleted");
-      assertRemoteProjectRoots(this.ownerHostId, [path], project);
+      assertRemoteProjectRoots(this.ownerHostId, [path], project, this.ownerScope);
       if (!project.roots.length) {
         this.db
           .prepare(
@@ -500,7 +532,13 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       // worktree 任务的 cwd 在受管根目录下，移动会把 worktree 路径变成别的项目的 root（§7.1）。
       if (typeof task.worktree_root === "string")
         throw new Error("project.worktree-task-immovable");
-      assertRemoteTaskDirectories(this.ownerHostId, project, String(task.root_path));
+      assertRemoteTaskDirectories(
+        this.ownerHostId,
+        project,
+        String(task.root_path),
+        [],
+        this.ownerScope,
+      );
       if (!project.roots.some((root) => root.rootPath === task.root_path)) {
         if (!input.addMissingRoot) throw new Error("project.root-confirmation-required");
         this.db
@@ -534,7 +572,11 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
   }
 
   resolveSessionDirectories(task: ProjectTaskRef): ProjectDirectories {
-    return transaction(this.db, () => resolveDirectories(this.db, task, this.ownerHostId), false);
+    return transaction(
+      this.db,
+      () => resolveDirectories(this.db, task, this.ownerHostId, this.ownerScope),
+      false,
+    );
   }
 
   findCreationReceipts(
@@ -586,7 +628,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
         input.task.taskId === input.parentTaskId
       )
         throw new Error("project.task-not-found");
-      const directories = resolveDirectories(this.db, parentRef, this.ownerHostId);
+      const directories = resolveDirectories(this.db, parentRef, this.ownerHostId, this.ownerScope);
       if (directories.workspacePath !== input.task.workspacePath)
         throw new Error("project.cwd-not-in-roots");
       // ACK 先到时也必须沿用首次事实摄入的父行继承规则，否则子任务丢失 worktree 标记，
@@ -644,7 +686,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
             input.task.taskId,
           );
       }
-      return resolveDirectories(this.db, input.task, this.ownerHostId);
+      return resolveDirectories(this.db, input.task, this.ownerHostId, this.ownerScope);
     });
   }
 
@@ -699,6 +741,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
           input.projectId ? requireProject(this.db, input.projectId) : null,
           task.workspacePath,
           input.additionalDirectories,
+          this.ownerScope,
         );
         if (input.projectId) {
           const project = requireProject(this.db, input.projectId);
@@ -730,7 +773,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
             placement?.worktreeRoot ?? inherited?.worktreeRoot ?? null,
           );
       }
-      const directories = resolveDirectories(this.db, task, this.ownerHostId);
+      const directories = resolveDirectories(this.db, task, this.ownerHostId, this.ownerScope);
       // 旧客户端重试发生在 CLI 去重之前；同事务记录首次分配，避免产生额外任务预留。
       if (command && !receipt) {
         this.db

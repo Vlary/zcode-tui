@@ -6,9 +6,10 @@ import type {
   RemoteProjectDirectory,
   VirtualProject,
 } from "@/project-sidebar/contract.js";
-import { selectProjectRows } from "@/project-sidebar/view.js";
+import { isLocalTaskHost, selectProjectRows } from "@/project-sidebar/view.js";
 import { ProjectTaskRows } from "@/project-sidebar/ProjectTaskRows.js";
 import { PurposeSections } from "@/project-sidebar/PurposeSections.js";
+import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
 export function ProjectSections({
   tree,
   projects,
@@ -38,9 +39,13 @@ export function ProjectSections({
   onReorder(active: string, over: string): void;
   loading: boolean;
 }) {
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const foreignHosts = new Set(directory.hosts.map((host) => host.id));
+  // 无项目任务区只放本机（字面 local 或 base host）的无项目任务，与未读可见性同一判据。
   const localTasks = selectProjectRows(tree, { kind: "project", projectId: null }).filter(
-    (task) => task.hostId === "local" && !foreignHosts.has(task.hostId),
+    (task) => isLocalTaskHost(task.hostId, baseWorkspaceHostIds) && !foreignHosts.has(task.hostId),
   );
   return (
     <PurposeSections

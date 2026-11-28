@@ -15,7 +15,10 @@ Usage:
 With no command, zcode opens the full-screen TUI.
 
 Commands:
+  acp        Serve ACP (Agent Client Protocol) on stdio for editors like Zed
   app-server Run the ZCode Protocol stdio app server
+  connect [target]  Attach to a remote workspace over SSH (agent runs remotely; --deploy installs the CLI there)
+  web        Start the Web UI (--port/--host/--open; reuses the repo's packages/server + packages/web)
   commands   List custom slash commands (\`commands list\`)
   doctor     Inspect runtime and packaging assumptions
   login [zai|bigmodel]  Sign in through browser authorization
@@ -32,6 +35,8 @@ Options:
   --memory-bench   With --prompt, enable automatic Memory extraction and wait before exiting (requires Memory enabled)
   --browser-use <mode> Enable Browser Use backend (supported: headless)
   --surface <surface>  Presentation surface for headless prompts/app-server: terminal or desktop
+  --standalone     With app-server: the process reads the shared login credentials itself instead of
+                   receiving account config from a host (used by "zcode acp"; default: off)
   --browser-executable <path> Chrome/Chromium executable for headless Browser Use
   --browser-state <path> Playwright storage state injected into headless Browser Use sessions
   --no-browser-state Skip the default browser state file (~/.zcode/cli/browser-state.json)

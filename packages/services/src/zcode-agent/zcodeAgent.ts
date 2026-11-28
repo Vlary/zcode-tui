@@ -13,6 +13,7 @@ import type {
   ModelRequestMetricsFact,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { ZCodeAgentContextCompositionParams } from "#src/zcode-agent/contextCompositionClient.js";
+import type { AccountRequestAuthMaterial } from "#src/model-provider/accountRequestAuthService.js";
 import type {
   ZCodeAgentPluginMentionItemsParams,
   ZCodeAgentPluginMentionItemsResult,
@@ -758,6 +759,42 @@ export interface IZCodeAgentService {
    * renderer 据此决定是否提供选区“批注”入口；未实现（旧 Host / 远端）按不支持处理。
    */
   supportsConversationQuoteComment?(target: ZCodeAgentWorkspaceTarget): Promise<boolean>;
+  /** fork：把账户模型配置同步到一个 host 不托管的 app-server 连接（ACP 桥用）。 */
+  syncAccountProviderConfigToExternalClient?(params: {
+    /** 串行化与 revision 记账的键：每个 app-server 连接一个稳定对象。 */
+    clientKey: object;
+    request: (method: string, params: unknown) => Promise<unknown>;
+    reason: string;
+    refreshRegistry?: boolean;
+  }): Promise<void>;
+  /** fork：为 host 不托管的 app-server 解析 provider runtime headers（ACP 桥用）。 */
+  resolveProviderRuntimeHeadersForExternalClient?(params: {
+    /** 原始 params，实现内部过 zcodeProviderRuntimeHeadersRequestParamsSchema。 */
+    request: unknown;
+  }): Promise<
+    | { kind: "applied"; requestAuth: AccountRequestAuthMaterial }
+    | { kind: "rejected"; errorMessage: string }
+    | { kind: "invalidParams"; message: string }
+    /** 配置读取的网络故障：与 host 相同，映射 ZCODE_PROVIDER_CONFIG_NETWORK_ERROR。 */
+    | { kind: "configNetworkError"; message: string }
+    /** 换证传输故障：并入 network_error 预算，映射 ZCODE_PROVIDER_PROJECT_TOKEN_NETWORK_ERROR。 */
+    | { kind: "networkError"; message: string }
+  >;
+  /**
+   * fork：为 host 不托管的 agent 子进程（ACP 桥的 `zcode app-server`）构造与 host
+   * 托管进程相同的 spawn 环境。结果转调装配注入的 resolveSpawnEnv（与 host 进程
+   * 管理器 spawn agent 时的输入完全同一份：provider 配置文件路径、代理、CUA broker、
+   * telemetry、预装工具 PATH 等）。结果只能交给 spawn 方合并，绝不写日志（env 值
+   * 含 CUA broker 凭据与 telemetry 用户标识）；本方法也不得经 RPC 暴露
+   * （packages/server/src/http.ts HOST_ONLY_AGENT_SERVICE_METHODS）。
+   * 未注入 resolveSpawnEnv 的装配（纯 CLI 等）返回 {}。
+   */
+  resolveAgentSpawnEnvForExternalClient?(context: {
+    /** 会话请求的 cwd；缺省视为空串（resolveSpawnEnv 的 CUA 判定按缺省目录处理）。 */
+    workspacePath?: string;
+    workspaceIdentity?: string;
+    workspaceKey?: string;
+  }): Promise<Record<string, string | undefined>>;
   getTaskTokenUsage(params: ZCodeAgentTaskTokenUsageParams): Promise<ZCodeTaskTokenUsageResult>;
   readSession(params: ZCodeAgentReadSessionParams): Promise<ZCodeSessionStateSnapshot>;
   readSessionMessages(
@@ -1208,3 +1245,10 @@ export interface IZCodeAgentService {
 export const IZCodeAgentService = createServiceDescriptor<IZCodeAgentService>(
   ServiceChannels.ZCodeAgent,
 );
+
+/**
+ * 路由层包装（Proxy）的解包约定：以 agent service 对象身份为键的进程内登记表在查询前
+ * 逐层读取该 symbol 取内层对象（server 的 Agent Harness 路由层、连接作用域都是包装层，
+ * 登记的是被包装的原对象）。RPC 暴露面用 for…in 枚举方法名，symbol 不会被带到客户端。
+ */
+export const ZCODE_AGENT_SERVICE_UNWRAP: unique symbol = Symbol("zcode.agentService.unwrap");

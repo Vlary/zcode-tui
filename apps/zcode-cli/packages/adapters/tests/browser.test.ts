@@ -198,6 +198,71 @@ describe("managed CDP browser adapter", () => {
     await runtime.close();
   });
 
+  it("reopens a session for a new request once closeSession has completed", async () => {
+    // 修复回归（2026-11-23 standalone）：server 进程级的长寿命 runtime 里，会话闲置停用会调用
+    // closeSession；同一 sessionId 重新激活后再次驱动浏览器必须能重新打开。此前 closing 标记
+    // 永不解除，用过浏览器的会话被停用一次后浏览器能力就永久失效（"is closing"）。
+    const fake = createFakePlaywright();
+    const runtime = createManagedCdpBrowserRuntime({ loadPlaywright: fake.loadPlaywright });
+    const [before] = await runtime.browserControlPort.list({ sessionId: "session-a" });
+    await runtime.browserControlPort.execute({
+      browserGeneration: before!.generation,
+      browserId: before!.id,
+      command: { method: "newTab" },
+      sessionId: "session-a",
+    });
+    await runtime.browserControlPort.closeSession?.({ sessionId: "session-a" });
+    expect(fake.contexts[0]?.closed).toBe(true);
+    expect(fake.browserCloseCount()).toBe(1);
+
+    // 主动关闭不递增 generation（只有意外断连才递增），重新按当前 descriptor 寻址后应能重开。
+    const [after] = await runtime.browserControlPort.list({ sessionId: "session-a" });
+    expect(after?.generation).toBe(before?.generation);
+    const reopened = await runtime.browserControlPort.execute({
+      browserGeneration: after!.generation,
+      browserId: after!.id,
+      command: { method: "newTab" },
+      sessionId: "session-a",
+    });
+
+    expect(reopened.ok).toBe(true);
+    expect(fake.contexts).toHaveLength(2);
+    expect(fake.contexts[1]?.closed).toBe(false);
+    await runtime.close();
+  });
+
+  it("keeps rejecting a session while its close is still in flight", async () => {
+    const fake = createFakePlaywright({
+      contextClose: async () => await new Promise<void>(() => undefined),
+    });
+    const runtime = createManagedCdpBrowserRuntime({
+      closeTimeoutMs: 300,
+      loadPlaywright: fake.loadPlaywright,
+    });
+    const [descriptor] = await runtime.browserControlPort.list({ sessionId: "session-a" });
+    await runtime.browserControlPort.execute({
+      browserGeneration: descriptor!.generation,
+      browserId: descriptor!.id,
+      command: { method: "newTab" },
+      sessionId: "session-a",
+    });
+
+    const closing = runtime.browserControlPort.closeSession?.({ sessionId: "session-a" });
+    const during = await runtime.browserControlPort.execute({
+      browserGeneration: descriptor!.generation,
+      browserId: descriptor!.id,
+      command: { method: "newTab" },
+      sessionId: "session-a",
+    });
+
+    // 关闭进行中不得与回收竞争：新请求沿用原有拒绝，不新建 context。
+    expect(during).toMatchObject({ ok: false, error: { code: "execution_error" } });
+    expect(during.error?.message).toContain("is closing");
+    expect(fake.contexts).toHaveLength(1);
+    await closing;
+    await runtime.close();
+  });
+
   it("does not dispatch a command cancelled before it reaches the browser", async () => {
     let gotoCalls = 0;
     const fake = createFakePlaywright({

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { type WebRemoteControlMobileNavigationIntent } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
@@ -60,6 +60,7 @@ export function WebRemoteControlMobileShell({
   children,
   isMobileViewport = true,
   activeTaskId,
+  draftFocusVersion,
   activeWorkspaceIdentity,
   activeWorkspacePath,
   taskViewEnabled = true,
@@ -76,10 +77,13 @@ export function WebRemoteControlMobileShell({
 }: {
   children?: ReactNode;
   isMobileViewport?: boolean;
-  switcher: WebRemoteControlWorkspaceSwitcherApi;
+  /** 账号级设备导航 API；主界面 Web（非远控）不传——TaskViewReporter 仅远控渲染。 */
+  switcher?: WebRemoteControlWorkspaceSwitcherApi;
   activeWorkspacePath: string;
   activeWorkspaceIdentity?: string;
   activeTaskId: string | null;
+  /** 活动 workspace 进入草稿态的次数；变化即表示有入口刚建好新草稿。 */
+  draftFocusVersion?: number;
   taskViewEnabled?: boolean;
   initialNavigationIntent?: WebRemoteControlMobileNavigationIntent;
   isSidePaneOpen?: boolean;
@@ -122,6 +126,29 @@ export function WebRemoteControlMobileShell({
     if (initialNavigationIntent === "chat") setCurrentPage("chat");
   }, [initialNavigationIntent]);
 
+  // 主界面（非远控壳）任何来源进入草稿态——侧栏、命令面板、插件试用等——都意味着刚建好一个
+  // 新草稿，而 Home 上看不到它；统一在这里进 Chat，各入口不再各自接导航。初值不触发。
+  // 计数按 workspace 区分，两种情形都算「刚建好草稿」：同一 workspace 的计数递增（复用待发送
+  // 草稿）；或活动 workspace 切到另一个正处于草稿态的 workspace——每个新草稿目录就是一个新
+  // workspace，新建时 scope 与计数同时变化，不能跨 workspace 比数值。
+  const draftFocusScopeKey = activeWorkspaceIdentity?.trim() || activeWorkspacePath;
+  const draftScopeActive = activeTaskId === null;
+  const lastDraftFocusRef = useRef({
+    scopeKey: draftFocusScopeKey,
+    version: draftFocusVersion,
+  });
+  useEffect(() => {
+    const previous = lastDraftFocusRef.current;
+    const versionAdvanced =
+      previous.scopeKey === draftFocusScopeKey &&
+      draftFocusVersion !== undefined &&
+      draftFocusVersion !== previous.version;
+    const enteredDraftScope = previous.scopeKey !== draftFocusScopeKey && draftScopeActive;
+    lastDraftFocusRef.current = { scopeKey: draftFocusScopeKey, version: draftFocusVersion };
+    if (!versionAdvanced && !enteredDraftScope) return;
+    if (isMobileViewport && !switcher) setCurrentPage("chat");
+  }, [draftFocusVersion, draftFocusScopeKey, draftScopeActive, isMobileViewport, switcher]);
+
   useLayoutEffect(() => {
     if (isMobileViewport && currentPage === "chat") recordMobileChatHistory();
   }, [isMobileViewport, currentPage]);
@@ -147,21 +174,27 @@ export function WebRemoteControlMobileShell({
   // 让 subagent 输出、进程面板和正文在抽屉内换行。
   return (
     <>
-      <WebRemoteControlTaskViewReporter
-        enabled={
-          taskViewEnabled &&
-          (!isMobileViewport ||
-            (currentPage === "chat" && !shouldInertChatSurface && !switchingWorkspace))
-        }
-        activeTaskId={activeTaskId}
-        workspacePath={activeWorkspacePath}
-        workspaceIdentity={activeWorkspaceIdentity}
-        switcher={switcher}
-      />
+      {/* FP1：壳通用化后主界面 Web（非远控）没有 switcher，任务视图上报只属于远控链路。 */}
+      {switcher ? (
+        <WebRemoteControlTaskViewReporter
+          enabled={
+            taskViewEnabled &&
+            (!isMobileViewport ||
+              (currentPage === "chat" && !shouldInertChatSurface && !switchingWorkspace))
+          }
+          activeTaskId={activeTaskId}
+          workspacePath={activeWorkspacePath}
+          workspaceIdentity={activeWorkspaceIdentity}
+          switcher={switcher}
+        />
+      ) : null}
       {isMobileViewport ? (
         <div className="relative flex h-full min-h-0 min-w-0 flex-col bg-background">
           {currentPage === "home" ? (
-            <section className="flex h-full min-h-0 min-w-0 flex-col" data-mobile-page="home">
+            <section
+              className="flex h-full min-h-0 min-w-0 flex-col pt-[env(safe-area-inset-top)]"
+              data-mobile-page="home"
+            >
               {renderTaskHome({ navigateToChat, setSwitching: setSwitchingWorkspace })}
             </section>
           ) : (
@@ -169,7 +202,7 @@ export function WebRemoteControlMobileShell({
               className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground"
               data-mobile-page="chat"
             >
-              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-header px-2">
+              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-header px-2 pt-[env(safe-area-inset-top)]">
                 <Button
                   type="button"
                   variant="ghost"
@@ -217,7 +250,7 @@ export function WebRemoteControlMobileShell({
                     />
                     <div
                       className={[
-                        "absolute top-0 right-0 h-full w-[min(88vw,28rem)] max-w-full border-l border-border bg-background shadow-2xl transition-transform duration-200 ease-out",
+                        "absolute top-0 right-0 h-full w-[min(88vw,28rem)] max-w-full border-l border-border bg-background shadow-2xl transition-transform duration-200 ease-out pb-[env(safe-area-inset-bottom)]",
                         isSidePaneOpen ? "translate-x-0" : "translate-x-full",
                       ].join(" ")}
                     >

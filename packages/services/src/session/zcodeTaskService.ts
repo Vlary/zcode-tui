@@ -233,6 +233,13 @@ export interface IZCodeTaskService {
     /** Bot/host 使用 v4 原生 createSession 建立 draft，再配置并发送。 */
     v4Create?: boolean;
     permissionScope?: "session";
+    /**
+     * additive（fork）：把会话交给外部 agent harness（Claude Code / Gemini CLI 等
+     * 的 ACP 适配器）。仅在 v4Create === true 时生效——createSession 命令的
+     * payload.config.harness 由 Host 侧路由层识别；不传时 envelope 与既有行为
+     * 逐字节不变。未配置 harness 的工作区会按既有语义透传 ZCode agent。
+     */
+    harness?: { id: string };
   }): Promise<ZCodeTaskCreateResult>;
 
   readBotTopicSummaries?(params: {

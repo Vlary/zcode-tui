@@ -23,7 +23,7 @@ modules:
       - packages/session-control/src/application/cli/index.ts
       - packages/session-control/src/application/app/index.ts
       - packages/session-control/src/testing/index.ts
-    layers: {contract: contract, domain: domain, app: application}
+    layers: { contract: contract, domain: domain, app: application }
     owner: conversation
   - id: app-control-protocol
     roots: [packages/shared/src/app-control]
@@ -32,17 +32,27 @@ modules:
     publicEntrypoints:
       - packages/shared/src/app-control/index.ts
       - packages/shared/src/app-control/contract.ts
-    layers: {contract: .}
+    layers: { contract: . }
     owner: conversation
   - id: app-control
     roots: [packages/services/src/app-control]
     managed: true
-    requires: [session-control, shared, services, session, project, project-storage, provider, remote-projects]
+    requires:
+      [
+        session-control,
+        shared,
+        services,
+        session,
+        project,
+        project-storage,
+        provider,
+        remote-projects,
+      ]
     publicEntrypoints:
       - packages/services/src/app-control/index.ts
       - packages/services/src/app-control/contract.ts
       - packages/services/src/app-control/discovery-directory.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: conversation
   - id: cli-session-control-tools
     roots: [apps/zcode-cli/packages/core/src/tool/session-control]
@@ -51,7 +61,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/tool/session-control/contract.ts
       - apps/zcode-cli/packages/core/src/tool/session-control/index.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
   - id: cli-session-control-bootstrap
     roots: [apps/zcode-cli/packages/bootstrap/src/session-control]
@@ -60,7 +70,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/bootstrap/src/session-control/contract.ts
       - apps/zcode-cli/packages/bootstrap/src/session-control/index.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: agent
   - id: cli-session-control-runtime
     roots:
@@ -71,7 +81,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/bootstrap/src/cli-session-control/contract.ts
       - apps/zcode-cli/packages/bootstrap/src/cli-session-control/index.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: agent
   - id: cli-active-transcript
     roots: [apps/zcode-cli/packages/bootstrap/src/active-transcript]
@@ -80,7 +90,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/bootstrap/src/active-transcript/index.ts
       - apps/zcode-cli/packages/bootstrap/src/active-transcript/contract.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: conversation
   - id: cli-session-fork-commit
     roots: [apps/zcode-cli/packages/core/src/runtime/session-fork-commit]
@@ -89,7 +99,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/runtime/session-fork-commit/index.ts
       - apps/zcode-cli/packages/core/src/runtime/session-fork-commit/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: conversation
   - id: cli-conversation-materialization
     roots: [apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/materialization]
@@ -98,7 +108,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/materialization/index.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/materialization/contract.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: conversation
   - id: app-control-navigation
     roots: [packages/desktop/src/app-control-navigation]
@@ -110,7 +120,7 @@ modules:
       - packages/desktop/src/app-control-navigation/host.ts
       - packages/desktop/src/app-control-navigation/main.ts
       - packages/desktop/src/app-control-navigation/renderer.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: conversation
   - id: rpc
     roots: [packages/rpc/src]
@@ -144,9 +154,9 @@ modules:
     managed: true
     requires: [shared, rpc, services]
     publicEntrypoints: [packages/services/src/storage/contract.ts]
-    layers: {domain: domain, app: app, adapters: adapters}
+    layers: { domain: domain, app: app, adapters: adapters }
     layerOrder: [domain, app, adapters]
-    owner: desktop-settings
+    owner: workspace
   - id: client
     roots: [packages/client/src]
     managed: false
@@ -162,6 +172,9 @@ modules:
   - id: web
     roots: [packages/web/src]
     managed: false
+  # desktop：packages/desktop 源码仍在 workspace（pnpm packages/*）中，多个已登记模块
+  # （plugin-sandbox、host-database-startup、desktop-web-remote-relay 等）的 requires 与
+  # roots 均指向它；缺此定义会导致 policy 校验直接抛"依赖未知模块 desktop"。
   - id: desktop
     roots: [packages/desktop/src]
     managed: false
@@ -182,7 +195,7 @@ modules:
     publicEntrypoints:
       - packages/design-runtime/src/index.ts
       - packages/design-runtime/src/contract.ts
-    layers: {app: "."}
+    layers: { app: "." }
     owner: browser
   - id: zcode-cli
     roots: [apps/zcode-cli]
@@ -196,7 +209,7 @@ modules:
     publicEntrypoints:
       - packages/shared/src/agent-crash-diagnostic/index.ts
       - packages/shared/src/agent-crash-diagnostic/contract.ts
-    layers: {app: "."}
+    layers: { app: "." }
     owner: desktop
   - id: conversation-telemetry-engine
     roots: [packages/shared/src/conversation-telemetry, packages/shared/vitest.config.ts]
@@ -208,7 +221,7 @@ modules:
       - packages/shared/src/conversation-telemetry/messageTelemetry.ts
       - packages/shared/src/conversation-telemetry/providerTelemetryIdentity.ts
       - packages/shared/src/conversation-telemetry/remoteTelemetryEvent.ts
-    layers: {app: "."}
+    layers: { app: "." }
     owner: conversation
   - id: conversation-telemetry-service
     roots: [packages/services/src/conversation-telemetry]
@@ -217,7 +230,7 @@ modules:
     publicEntrypoints:
       - packages/services/src/conversation-telemetry/remoteConversationTelemetry.ts
       - packages/services/src/conversation-telemetry/contract.ts
-    layers: {app: "."}
+    layers: { app: "." }
     owner: conversation
   - id: sqlite-migrations
     roots:
@@ -413,14 +426,19 @@ modules:
     managed: true
     requires: []
     publicEntrypoints: [packages/shared/src/gen-ui/index.ts, packages/shared/src/gen-ui/contract.ts]
-    layers: {domain: "."}
+    layers: { domain: "." }
     owner: conversation
   - id: gen-ui-service
     roots: [packages/services/src/gen-ui]
     managed: true
     requires: [services, shared, rpc, gen-ui-protocol, mcp-apps-protocol]
-    publicEntrypoints: [packages/services/src/gen-ui/index.ts, packages/services/src/gen-ui/contract.ts, packages/services/src/gen-ui/node.ts]
-    layers: {domain: domain, app: app, adapters: adapters}
+    publicEntrypoints:
+      [
+        packages/services/src/gen-ui/index.ts,
+        packages/services/src/gen-ui/contract.ts,
+        packages/services/src/gen-ui/node.ts,
+      ]
+    layers: { domain: domain, app: app, adapters: adapters }
     layerOrder: [domain, app, adapters]
     owner: conversation
 
@@ -428,8 +446,13 @@ modules:
     roots: [packages/ui/src/gen-ui]
     managed: true
     requires: [ui, services, gen-ui-service, gen-ui-protocol, mcp-apps-protocol, plugin-ui]
-    publicEntrypoints: [packages/ui/src/gen-ui/index.ts, packages/ui/src/gen-ui/contract.ts, packages/ui/src/gen-ui/host.ts]
-    layers: {domain: domain, app: app, adapters: adapters, ui: components}
+    publicEntrypoints:
+      [
+        packages/ui/src/gen-ui/index.ts,
+        packages/ui/src/gen-ui/contract.ts,
+        packages/ui/src/gen-ui/host.ts,
+      ]
+    layers: { domain: domain, app: app, adapters: adapters, ui: components }
     layerOrder: [domain, app, adapters, ui]
     owner: conversation
 
@@ -438,7 +461,12 @@ modules:
     roots: [packages/shared/src/mcp-apps]
     managed: true
     requires: []
-    publicEntrypoints: [packages/shared/src/mcp-apps/index.ts, packages/shared/src/mcp-apps/contract.ts, packages/shared/src/mcp-apps/hostContract.ts]
+    publicEntrypoints:
+      [
+        packages/shared/src/mcp-apps/index.ts,
+        packages/shared/src/mcp-apps/contract.ts,
+        packages/shared/src/mcp-apps/hostContract.ts,
+      ]
     layers:
       domain: "."
     owner: plugin
@@ -448,7 +476,12 @@ modules:
       - apps/zcode-cli/packages/core/src/runtime/methods/sample-model.ts
     managed: true
     requires: [zcode-cli, shared, mcp-apps-protocol]
-    publicEntrypoints: [apps/zcode-cli/packages/bootstrap/src/zcode-protocol/mcp-ui/index.ts, apps/zcode-cli/packages/bootstrap/src/zcode-protocol/mcp-ui/contract.ts, apps/zcode-cli/packages/core/src/runtime/methods/sample-model.ts]
+    publicEntrypoints:
+      [
+        apps/zcode-cli/packages/bootstrap/src/zcode-protocol/mcp-ui/index.ts,
+        apps/zcode-cli/packages/bootstrap/src/zcode-protocol/mcp-ui/contract.ts,
+        apps/zcode-cli/packages/core/src/runtime/methods/sample-model.ts,
+      ]
     layers:
       app: "."
     owner: plugin
@@ -456,7 +489,13 @@ modules:
     roots: [packages/services/src/plugin-ui-bridge]
     managed: true
     requires: [services, shared, mcp-apps-protocol]
-    publicEntrypoints: [packages/services/src/plugin-ui-bridge/index.ts, packages/services/src/plugin-ui-bridge/contract.ts, packages/services/src/plugin-ui-bridge/appToolsContract.ts, packages/services/src/plugin-ui-bridge/samplingContract.ts]
+    publicEntrypoints:
+      [
+        packages/services/src/plugin-ui-bridge/index.ts,
+        packages/services/src/plugin-ui-bridge/contract.ts,
+        packages/services/src/plugin-ui-bridge/appToolsContract.ts,
+        packages/services/src/plugin-ui-bridge/samplingContract.ts,
+      ]
     layers:
       app: "."
     owner: plugin
@@ -468,8 +507,7 @@ modules:
       - packages/desktop/src/renderer/src/plugin-sandbox
     managed: true
     requires: [desktop, shared, mcp-apps-protocol, gen-ui-protocol]
-    publicEntrypoints:
-      [
+    publicEntrypoints: [
         packages/desktop/src/host/pluginSandbox/index.ts,
         packages/desktop/src/host/pluginSandbox/contract.ts,
         packages/desktop/src/preload/pluginSandbox/hostBridge.ts,
@@ -477,7 +515,7 @@ modules:
         packages/desktop/src/main/pluginSandbox/contract.ts,
         # 页面兼容接口由宿主及其契约测试维护。
         packages/desktop/src/renderer/src/plugin-sandbox/aliasRuntime.ts,
-        packages/desktop/src/renderer/src/plugin-sandbox/aliasApi.ts
+        packages/desktop/src/renderer/src/plugin-sandbox/aliasApi.ts,
       ]
     layers:
       adapters: "."
@@ -486,7 +524,12 @@ modules:
     roots: [packages/ui/src/plugin-ui]
     managed: true
     requires: [ui, shared, services, mcp-apps-protocol, plugin-ui-bridge, plugin-sandbox]
-    publicEntrypoints: [packages/ui/src/plugin-ui/index.ts, packages/ui/src/plugin-ui/contract.ts, packages/ui/src/plugin-ui/hostPrimitives.ts]
+    publicEntrypoints:
+      [
+        packages/ui/src/plugin-ui/index.ts,
+        packages/ui/src/plugin-ui/contract.ts,
+        packages/ui/src/plugin-ui/hostPrimitives.ts,
+      ]
     layers:
       domain: domain
       app: app
@@ -717,7 +760,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/cli/src/arguments.ts
       - apps/zcode-cli/packages/cli/src/argument-parsing/contract.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: agent
   - id: workflow-tool-entrypoints
     roots:
@@ -733,7 +776,7 @@ modules:
       - apps/zcode-cli/packages/core/src/tool/handlers/list-models.ts
       - apps/zcode-cli/packages/core/src/tool/handlers/fill-workflow-hole.ts
       - apps/zcode-cli/packages/core/src/tool/workflow-entrypoints/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
   # bash-cmd-readonly-policy：shell 为 cmd / legacy-shell 时按 CMD 语法做保守只读判定（替代 Bash AST，见 tool/04-bash.md）。
   - id: bash-cmd-readonly-policy
@@ -746,7 +789,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/tool/handlers/bash-cmd-readonly-policy.ts
       - apps/zcode-cli/packages/core/src/tool/cmd-readonly/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
 
   # MCP 的连接基础设施、配置桥接与会话消费；工具实现归工具自身，不混入等待模块。
@@ -791,7 +834,7 @@ modules:
       - apps/zcode-cli/packages/adapters/src/watch/watched-source.ts
       - apps/zcode-cli/packages/adapters/src/watch/contract.ts
       - apps/zcode-cli/packages/adapters/src/plugins/live-inventory.ts
-    layers: {contract: contract.ts, adapters: .}
+    layers: { contract: contract.ts, adapters: . }
     owner: agent
 
   # Skill 实时目录：进程级目录快照、读快照的 SkillPort 与只追加增量的列表公告。
@@ -810,17 +853,21 @@ modules:
       - apps/zcode-cli/packages/core/src/skills/contract.ts
       - apps/zcode-cli/packages/adapters/src/skills/catalog.ts
       - apps/zcode-cli/packages/bootstrap/src/app/dynamic-skill-catalog.ts
-    layers: {contract: contract.ts, app: .}
+    layers: { contract: contract.ts, app: . }
     owner: agent
 
   - id: plugin-discovery
-    roots: [apps/zcode-cli/packages/adapters/src/plugins/discovery, apps/zcode-cli/packages/adapters/tests/plugin-discovery]
+    roots:
+      [
+        apps/zcode-cli/packages/adapters/src/plugins/discovery,
+        apps/zcode-cli/packages/adapters/tests/plugin-discovery,
+      ]
     managed: true
     requires: [zcode-cli, shared]
     publicEntrypoints:
       - apps/zcode-cli/packages/adapters/src/plugins/discovery/index.ts
       - apps/zcode-cli/packages/adapters/src/plugins/discovery/contract.ts
-    layers: {contract: contract.ts, adapters: .}
+    layers: { contract: contract.ts, adapters: . }
     owner: plugin
 
   - id: tool-result-settlement
@@ -833,7 +880,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/runtime/methods/tool-result-settlement.ts
       - apps/zcode-cli/packages/core/src/runtime/tool-result-settlement/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
 
   # remote-input-prediction：手机远控输入预测（v4 线格式、Host 侧开关、CLI 只读查询）。
@@ -851,7 +898,7 @@ modules:
       - packages/services/src/zcode-agent/inputPredictionSwitch.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/input-prediction-handler.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/input-prediction-sidecar.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: remote
   # context-composition：context 组成（扩展进程 P1）：v4 线格式、CLI 分类/预演/修订号/协议处理、App 侧查询与通知。
   # 规格：apps/zcode-cli/docs/design/v2/model/context-composition.md。
@@ -876,7 +923,7 @@ modules:
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/context-composition/index.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/context-composition/tracker.ts
       - packages/services/src/zcode-agent/contextCompositionClient.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
   # plugin-host-queries：扩展进程 P2 的插件宿主查询——敏感选项私有存储、plugins/readUserOptions、
   # plugins/mentionItems 的线格式、CLI 实现与 App 侧客户端。规格：apps/zcode-cli/docs/design/v2/plugin-compat.md
@@ -898,7 +945,7 @@ modules:
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/plugin-user-options.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/plugin-mention-items.ts
       - packages/services/src/zcode-agent/pluginHostQueriesClient.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: plugin
   # remote-resident-rows-range：rowsRange 只读热会话（residency="resident-only"）的 Host 侧执行端能力确认，
   # 供手机任务列表预加载；旧 CLI 不认识该参数时 Host 直接拒绝，不触发冷恢复。
@@ -909,7 +956,7 @@ modules:
     requires: [shared, services]
     publicEntrypoints:
       - packages/services/src/zcode-agent/resident-rows-range/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: remote
   # 官方市场工具只在接到支持卡片的输入时开放，目录排序和安装由 CLI 所有。
   - id: agent-plugin-discovery
@@ -929,7 +976,7 @@ modules:
       - apps/zcode-cli/packages/contracts/src/interfaces/plugin-discovery.port.ts
       - apps/zcode-cli/packages/contracts/src/tools/plugin-discovery.ts
       - apps/zcode-cli/packages/core/src/tool/handlers/plugin-discovery.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: plugin
   # 卡片只投影协议载荷并提交选择；不拥有安装或重载状态。
   - id: plugin-install-interaction
@@ -947,7 +994,7 @@ modules:
       - packages/shared/src/zcode-protocol-v4/pluginInstall.ts
       - packages/ui/src/v4/PluginInstallCard.tsx
       - packages/ui/src/settings/PluginAutoRecommendationSetting.tsx
-    layers: {app: .}
+    layers: { app: . }
     owner: plugin
   - id: tool-discovery
     roots:
@@ -976,7 +1023,7 @@ modules:
       - apps/zcode-cli/packages/core/src/tool/handlers/wait-for-mcp-servers.ts
       - apps/zcode-cli/packages/contracts/src/tools/wait-for-mcp-servers.ts
       - apps/zcode-cli/packages/core/src/agent/tool-search-hydration.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
   # node-repl-call-ledger：node_repl 结果里可信事实的唯一来源（apps/zcode-cli/docs/design/v2/tool/20-node-repl-call-ledger.md）
   - id: node-repl-call-ledger
@@ -987,7 +1034,7 @@ modules:
     requires: [zcode-cli]
     publicEntrypoints:
       - apps/zcode-cli/packages/node-repl-host/src/call-ledger/contract.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: agent
   - id: session-features
     roots:
@@ -997,7 +1044,7 @@ modules:
     requires: [zcode-cli]
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/runtime/session-features/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
   - id: provider-tool-rounds
     roots:
@@ -1007,7 +1054,7 @@ modules:
     requires: [zcode-cli]
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/runtime/provider-tool-rounds/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
   - id: provider-builtin-tool-compat
     roots:
@@ -1017,7 +1064,7 @@ modules:
     requires: []
     publicEntrypoints:
       - apps/zcode-cli/packages/adapters/src/model/provider-builtin-tool-compat/contract.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: agent
   - id: conversation-quote-context
     roots:
@@ -1029,7 +1076,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/runtime/conversation-quote-context/contract.ts
       - apps/zcode-cli/packages/core/src/runtime/helpers/conversation-quotes.ts
-    layers: {domain: .}
+    layers: { domain: . }
     owner: agent
   - id: tool-search-comparison
     roots:
@@ -1041,7 +1088,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/tools/prompt-trajectory/src/tool-search-comparison-contract/contract.ts
       - apps/zcode-cli/tools/prompt-trajectory/src/tool-search-comparison.ts
-    layers: {domain: .}
+    layers: { domain: . }
     owner: agent
   - id: window-topic-resource-relay
     roots:
@@ -1053,7 +1100,7 @@ modules:
     publicEntrypoints:
       - packages/desktop/src/host/topic-resource-relay/contract.ts
       - packages/desktop/src/host/windowTopicResourceRelay.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: desktop
   - id: channel-reply-tool
     roots:
@@ -1065,7 +1112,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/tool/handlers/reply-to-channel.ts
       - apps/zcode-cli/packages/core/src/tool/channel-reply/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
   # topic-resource-tool：ReadSessionContext(topic, attachment) 拆出的话题资源工具（会话工具设计 0.8）。
   - id: topic-resource-tool
@@ -1077,7 +1124,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/tool/handlers/read-topic-resource.ts
       - apps/zcode-cli/packages/core/src/tool/topic-resource/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: agent
   # bot-topic-history-attachment：登记既有话题历史附件构造，提示改指向 ReadTopicResource 时纳管。
   - id: bot-topic-history-attachment
@@ -1089,7 +1136,7 @@ modules:
     publicEntrypoints:
       - packages/services/src/bots/topicHistoryAttachment.ts
       - packages/services/src/bots/topic-history-attachment/contract.ts
-    layers: {app: .}
+    layers: { app: . }
     owner: conversation
 
   # composer-toolbar-layout：登记既有 DOM 布局入口，不改调用路径。
@@ -1103,7 +1150,7 @@ modules:
     publicEntrypoints:
       - packages/ui/src/prompt-editor/useComposerToolbarFit.ts
       - packages/ui/src/composer-toolbar-layout/contract.ts
-    layers: {ui: .}
+    layers: { ui: . }
     owner: conversation
 
   # task-groups：由 architecture:adopt 登记
@@ -1356,7 +1403,7 @@ modules:
       - packages/shared/src/request-security-edition/policy.ts
       - packages/shared/src/request-security-edition/verification-policy.ts
       - packages/shared/src/request-security-edition/contract.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: request-security
 
   # local-ttft-contract：由 architecture:adopt 登记
@@ -1478,6 +1525,7 @@ modules:
     owner: web
 
   # image-preview-editor：由 architecture:adopt 登记
+  # requires 补 shared：非安全上下文修复把 uuid 生成收敛到 @zcode/shared 的 createLocalId。
   - id: image-preview-editor
     roots:
       - packages/ui/src/image-preview-editor
@@ -1565,7 +1613,7 @@ modules:
     publicEntrypoints:
       - apps/zcode-cli/tools/provider-regression/index.ts
       - apps/zcode-cli/tools/provider-regression/contract.ts
-    layers: {adapters: .}
+    layers: { adapters: . }
     owner: agent
   # session-lifecycle：由 architecture:adopt 登记
   - id: session-lifecycle
@@ -1704,7 +1752,7 @@ modules:
     managed: true
     requires: [ui]
     publicEntrypoints: [packages/ui/src/ToolCallBlocks/session/contract.ts]
-    layers: {ui: "."}
+    layers: { ui: "." }
     owner: conversation
   # extension-host-protocol：扩展进程三方共用的纯 schema、类型与纯函数（docs/plugins/extension-host.md §4）。
   - id: extension-host-protocol
@@ -2029,6 +2077,57 @@ modules:
       adapters: .
     owner: runtime
 
+  # browser-control-server：由 architecture:adopt 登记
+  - id: browser-control-server
+    roots:
+      - packages/server/src/browser-control
+    managed: true
+    requires: [services, shared, zcode-cli]
+    publicEntrypoints:
+      - packages/server/src/browser-control/index.ts
+      - packages/server/src/browser-control/contract.ts
+    layers:
+      adapters: .
+
+  # browser-control-web：由 architecture:adopt 登记
+  # requires 补 shared/ui：Agent 浏览器控制面板（Side Pane 宿主）依赖 BrowserCommand 契约与 ui 展示原语。
+  - id: browser-control-web
+    roots:
+      - packages/web/src/browser-control
+    managed: true
+    requires: [shared, ui]
+    publicEntrypoints:
+      - packages/web/src/browser-control/index.ts
+      - packages/web/src/browser-control/contract.ts
+    layers:
+      ui: .
+  # acp-bridge：由 architecture:adopt 登记
+  - id: acp-bridge
+    roots:
+      - apps/zcode-cli/packages/adapters/src/acp
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - apps/zcode-cli/packages/adapters/src/acp/index.ts
+      - apps/zcode-cli/packages/adapters/src/acp/contract.ts
+    layers:
+      adapters: .
+  # acp-server：由 architecture:adopt 登记
+  - id: acp-server
+    roots:
+      - packages/server/src/acp
+    managed: true
+    requires:
+      - acp-bridge
+      - shared
+      # fork：端点装配把 agent service 的账户模型配置同步 / 凭据头解析能力注入给桥（类型引用）。
+      - services
+    publicEntrypoints:
+      - packages/server/src/acp/index.ts
+      - packages/server/src/acp/contract.ts
+    layers:
+      adapters: .
+
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。
   # 基于领先 staging 很多的分支开工时，merge-base 之前的"新增"文件不应被追溯。
@@ -2115,7 +2214,8 @@ exceptions:
     reason: Session 最近访问仅为 renderer 内存态展示数据，复用既有 UI store 与浏览器 owner，不改变 UI 模块边界或跨层契约。
   - id: zcode-site-deploy-runtime-template
     rule: unmanaged-new-file
-    paths: [apps/zcode-cli/packages/zcode-site-plugin/skills/site-deploy/templates/static-server.mjs]
+    paths:
+      [apps/zcode-cli/packages/zcode-site-plugin/skills/site-deploy/templates/static-server.mjs]
     reason: site-deploy 技能复制进用户部署包的静态站服务器模板，只在 Sites runner 的容器里由 start.sh 执行；仓库代码不 import 它，也不属于任何运行时模块。同目录的 start.sh 模板是 shell，不受本规则约束。
   - id: opensource-cua-broker-placeholder
     rule: unmanaged-new-file
@@ -2480,6 +2580,16 @@ exceptions:
     paths:
       - packages/zcode-cua/src/**
     reason: The whole zcode-cua producer package (broker, native adapters, tools) entered the repo after the gate timestamp as pre-existing code moved from a separate repository; adopting its internal layers needs a dedicated CONTRACT pass (it has known internal cycles by design), not a mechanical split in this branch.
+  - id: acp-e2e-script-unmanaged-file
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/acp-e2e.mjs
+    reason: ACP 桥跨平台真实 E2E 冒烟脚本（stdio 命令 + Web standalone /ws/acp + 安全用例，验收清单见 docs/acp/2026-11-22-web-standalone-acp-spec.md），与已入库的 apps/zcode-cli/web-remote-e2e.mjs 同模式，仅由人工/CI 以 node 直跑，仓库运行时模块不 import 它；接管整个 apps/zcode-cli 根目录不在本次范围内。
+  - id: acp-settings-section-new-file
+    rule: unmanaged-new-file
+    paths:
+      - packages/ui/src/settings/AcpSettingsSection.tsx
+    reason: ACP 设置分区组件只读展示 GET /api/acp/info 并经 POST /api/acp/enabled 转发开关（spec：docs/acp/2026-11-22-web-standalone-acp-spec.md），状态 owner 是 server 进程内 acp-server 模块，不新增平行状态或本地持久化；接管 packages/ui/src/settings 需要单独的边界整理（同 settings-personalization-section-new-file 模式）。
   - id: ui-more-locales-new-files
     rule: unmanaged-new-file
     paths:
@@ -2616,3 +2726,122 @@ exceptions:
     paths:
       - apps/zcode-cli/packages/cli/src/browser-state-option.ts
     reason: --browser-state 与 --no-browser-state 的参数校验与来源解析（docs/browser-use/2026-11-17-cli-browser-state-spec.md §4），只被已有 unmanaged 的 CLI 入口 run.ts 调用。不新增模块边界或状态 owner；接管整个 zcode-cli 不在本次范围内。
+  # ---- 以下为 fork 既有文件。它们早于架构治理接入本 fork；同步上游 v4.0.0 后比较基线变为
+  # 上游分叉点，这些文件首次被 unmanaged-new-file 检查到。按功能分组登记，不扩大到其它路径。
+  - id: fork-tui-swarm-new-files
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/contracts/src/tools/agent-swarm.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/agent-swarm.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/agent-swarm-format.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/agent-swarm-pool.ts
+      - apps/zcode-cli/packages/tui/src/app-swarm-live.ts
+      - apps/zcode-cli/packages/tui/src/app-tool-swarm-board.tsx
+      - apps/zcode-cli/packages/tui/src/app-tool-swarm-payload.ts
+      - apps/zcode-cli/swarm-board-ansi-render.ts
+    reason: fork 既有的 TUI swarm（多子智能体协作）功能的契约、处理器与看板渲染文件；不接管 apps/zcode-cli 整棵未受管树。
+  - id: fork-cli-command-new-files
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/cli/src/acp-bridge.ts
+      - apps/zcode-cli/packages/cli/src/connect-command.ts
+      - apps/zcode-cli/packages/cli/src/web-command.ts
+      - apps/zcode-cli/packages/cli/src/windows-console.ts
+    reason: fork 既有的 CLI 子命令与入口（ACP stdio server、connect、web、Windows UTF-8 控制台）；不接管 apps/zcode-cli 整棵未受管树。
+  - id: fork-web-remote-device-new-files
+    rule: unmanaged-new-file
+    paths:
+      - packages/server/src/web-remote/contract.ts
+      - packages/server/src/web-remote/index.ts
+      - packages/server/src/web-remote/webRemoteControlChannelBridge.ts
+      - packages/server/src/web-remote/webRemoteControlDeviceIdentity.ts
+      - packages/server/src/web-remote/webRemoteControlDeviceManager.ts
+      - packages/server/src/web-remote/webRemoteControlDeviceTransport.ts
+      - packages/server/src/web-remote/webRemoteControlLogin.ts
+      - packages/server/src/web-remote/webRemoteControlRelaySocket.ts
+      - packages/server/src/web-remote/webRemoteControlRuntimeSwitch.ts
+      - packages/server/src/web-remote/webRemoteControlV2Http.ts
+    reason: fork 既有的 Web 远程控制被控端（手机配对与 workspace bridge）模块；不接管 packages/server 整个未受管模块。
+  - id: fork-phone-pairing-dialog-new-file
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/PhonePairingDialog.tsx]
+    reason: fork 既有的手机配对二维码弹层；不接管 packages/ui 整个未受管模块。
+  - id: fork-idle-runtime-reclaimer-new-file
+    rule: unmanaged-new-file
+    paths: [packages/server/src/idleRuntimeReclaimer.ts]
+    reason: fork 的 Web 直连独立 Server 空闲 agent 进程回收清道夫（只在 entry-http.ts 启动，ZCODE_SERVER_IDLE_RECLAIM_MS 设 0 即关闭）；与已登记的 web-remote 被控端同属 server 入口的装配层代码，不接管 packages/server 整个未受管模块。
+  - id: fork-agent-harness-new-files
+    rule: unmanaged-new-file
+    paths:
+      - packages/server/src/agent-harness/acpConnection.ts
+      - packages/server/src/agent-harness/acpUpdateProjection.ts
+      - packages/server/src/agent-harness/commandHandler.ts
+      - packages/server/src/agent-harness/harnessRuntime.ts
+      - packages/server/src/agent-harness/harnessSessionNotifications.ts
+      - packages/server/src/agent-harness/interactionProjection.ts
+      - packages/server/src/agent-harness/mapping.ts
+      - packages/server/src/agent-harness/projectionContext.ts
+      - packages/server/src/agent-harness/projectionCore.ts
+      - packages/server/src/agent-harness/replayProjection.ts
+      - packages/server/src/agent-harness/sessionProjection.ts
+      - packages/server/src/agent-harness/sessionProjectionTypes.ts
+      - packages/server/src/agent-harness/sessionStore.ts
+      - packages/server/src/agent-harness/snapshotFactory.ts
+      - packages/server/src/agent-harness/harnessRoutingFacade.ts
+      - packages/server/src/agent-harness/harnessRoutingMethods.ts
+      - packages/server/src/agent-harness/harnessFrameEmitter.ts
+      - packages/server/src/agent-harness/harnessLegacySnapshot.ts
+      - packages/server/src/agent-harness/harnessConfig.ts
+      - packages/server/src/agent-harness/harnessRuntimePool.ts
+      - packages/server/src/agent-harness/harnessHostAssembly.ts
+      - packages/server/src/agent-harness/harnessTaskIndex.ts
+      - packages/server/src/agent-harness/harnessCommandGuards.ts
+      - packages/server/src/agent-harness/harnessCommands.ts
+      - packages/server/src/agent-harness/harnessDeletedSessions.ts
+      - packages/server/src/agent-harness/harnessTaskRow.ts
+      - packages/server/src/agent-harness/harnessAdmin.ts
+      - packages/server/src/agent-harness/harnessAdminAccess.ts
+      - packages/server/src/agent-harness/harnessAdminHttp.ts
+      - packages/server/src/agent-harness/harnessAdminUpsert.ts
+      - packages/server/src/agent-harness/harnessIdleReclaimer.ts
+      - packages/server/src/agent-harness/harnessModelOptions.ts
+      - packages/server/src/agent-harness/harnessOptions.ts
+      - packages/server/src/agent-harness/harnessHandshakeRegistry.ts
+      - packages/server/src/agent-harness/harnessPlan.ts
+      - packages/server/src/agent-harness/harnessSessionLifecycle.ts
+      - packages/ui/src/v4/composer/useAgentHarnessList.ts
+      - packages/ui/src/lib/agentHarnessListLoader.ts
+      - packages/ui/src/lib/agentHarnessConfigEvents.ts
+      - packages/ui/src/v4/composer/V4ComposerHarnessSwitch.tsx
+      - packages/ui/src/v4/composer/V4HarnessOptionsMenu.tsx
+      - packages/ui/src/v4/composer/harnessOptionGroups.ts
+      - packages/ui/src/v4/composer/harnessDraftFirstSend.ts
+      - packages/ui/src/v4/composer/V4ComposerHarnessUnavailableNotice.tsx
+      - packages/ui/src/v4/composer/harnessCommandError.ts
+      - packages/ui/src/settings/agentHarnessAdmin.ts
+      - packages/ui/src/settings/useAgentHarnessAdmin.ts
+      - packages/ui/src/settings/AgentHarnessSettingsSection.tsx
+      - packages/ui/src/settings/AgentHarnessEditorDialog.tsx
+      - packages/ui/src/settings/harnessLoginHints.ts
+    reason: fork 的 Agent Harness 运行时（Web 端经 ACP 驱动外部 agent，并把会话投影为 ZCode Protocol v4）、接入 host 服务层的路由层（会话级选择 ZCode 或某个 harness）生产装配（配置文件、按工作区的运行时实例池、入口装配）任务索引同步（harness 会话的任务行、标题/状态/删除同步）与管理接口、空闲回收；与已登记的 web-remote 被控端同属 fork 的 server 侧模块，不接管 packages/server 整个未受管模块。另含同一能力的 Web UI 侧十个新文件：composer 的 harness 列表读取 hook（GET /api/agent-harness）及其模块级请求复用/响应归约 loader（多个订阅者共用同一次列表请求）、「智能体」切换器组件、harness 草稿所选智能体不可用的发送拦截提示条、harness 命令被拒的错误标记、harness 配置变更的进程内/跨标签页广播（管理接口数据层 upsert/remove 成功后通知 composer 立即重拉列表，修复首次配置后切换器不出现的问题），以及设置页「Agent Harness」分区的四个文件（管理接口数据层、状态 hook、分区组件、新建/编辑对话框）；对既有界面文件只在挂载点追加条件，不接管 packages/ui 整个未受管模块。
+  - id: fork-agent-harness-protocol-config
+    rule: unmanaged-new-file
+    paths:
+      - packages/shared/src/zcode-protocol-v4/create-session-config.ts
+      - packages/shared/src/zcode-protocol-v4/harness-commands.ts
+      - packages/shared/src/zcode-protocol-v4/harness-options.ts
+    reason: 随上游 v4.0.0 同步进来的 ZCode Protocol v4 协议文件，位于未受管模块 shared；fork 为 Agent Harness 加了一个 additive 的可选字段 harness（createSession 的 config.harness），按 unmanaged-new-file 单独登记，不接管 packages/shared 整个未受管模块。harness-commands.ts 与 harness-options.ts 是同模式的 fork 新增 v4 协议文件（前者 harnessCommandSchema：config.harness.commands 斜杠命令目录的条目形状，来源是 ACP available_commands_update 的投影；后者 harnessConfigOptionSchema / harnessModesSchema：config.harness.options/modes 会话选项目录的条目形状，来源是 ACP session/new|load|set_config_option 与 config_option_update 的投影）。
+  - id: fork-manual-e2e-scripts
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/web-e2e.mjs
+      - apps/zcode-cli/web-remote-e2e.mjs
+      - apps/zcode-cli/swarm-core-shape-test.ts
+      - apps/zcode-cli/tui-board-view-test.tsx
+      - apps/zcode-cli/tui-swarm-progress-test.ts
+      - apps/zcode-cli/yolo-command-test.ts
+    reason: fork 自带的人工/CI 直跑断言与 E2E 脚本，与已登记的 apps/zcode-cli/acp-e2e.mjs 同模式；运行时模块不 import 它们。
+  - id: project-repository-fork-ownership-size
+    rule: max-file-lines
+    paths: [packages/services/src/project-storage/project-repository.ts]
+    reason: 上游 v4.0.0 该文件 794 行，叠加 fork 的任务归属判定（ownerScope）后为 837 行；拆分属于上游文件的结构调整，本次同步不做。

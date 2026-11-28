@@ -385,6 +385,14 @@ export interface WebRemoteControlExternalLocalWorkspaceBridge {
   kind: "local";
   workspaceKey: string;
   workspacePath: string;
+  /**
+   * standalone server 本机工作区身份（remote:server:<id>:<path>）。2026-11-23
+   * workspace 归属修复：server 版 bridge 的目标目录都在持库 server 本机，必须携带与
+   * 任务树上投影同构的 identity，否则手机端新建会话/标记已读走 path key，CLI 侧按
+   * identity 校验归属会报 Request workspace is not owned by this CLI。旧桌面 local
+   * bridge 不带该字段（可选，消费方须容错）。
+   */
+  workspaceIdentity?: string;
   initialTaskId?: string;
 }
 
@@ -469,6 +477,40 @@ export interface WebRemoteControlWorkspaceBridgeErrorPayload {
   recoveryId?: string;
   reason: WebRemoteControlFailureReason;
   error: string;
+}
+
+/**
+ * server 侧项目/任务导航（workspace-bridge-open 的 project/taskHostId/fileTreeTaskId
+ * intent）可预期失败的错误码集合。reason 枚举（WebRemoteControlFailureReason）没有
+ * project.* 项，这些码经 workspace-bridge-error 的 error 字符串字段透传；server 只回
+ * 该集合内的码，不把任意内部异常文本当错误码下发，手机端据此渲染可本地化文案。
+ * 集合与 services 的 project 抛码（project/index.ts、remote-policy.ts）保持同步。
+ */
+export const WEB_REMOTE_CONTROL_NAVIGATION_ERROR_CODES = [
+  "project.not-found",
+  "project.not-retained",
+  "project.task-not-found",
+  "project.host-offline",
+  "project.host-mismatch",
+  "project.task-directory-mismatch",
+  "project.remote-project-required",
+  "project.remote-single-root-required",
+  "project.invalid-draft-target",
+  "project.directory-required",
+  "project.primaryRootMissing",
+  "project.primaryRootUnavailable",
+  "project.primary-root-missing",
+  // server 侧导航 intent 的未知异常归一码：保证 error 字段恒为集合成员。
+  "project.navigation-failed",
+] as const;
+export type WebRemoteControlNavigationErrorCode =
+  (typeof WEB_REMOTE_CONTROL_NAVIGATION_ERROR_CODES)[number];
+
+/** 错误 message 与固定集合的精确匹配；未命中返回 undefined（调用方回通用文案）。 */
+export function matchWebRemoteControlNavigationErrorCode(
+  message: string,
+): WebRemoteControlNavigationErrorCode | undefined {
+  return WEB_REMOTE_CONTROL_NAVIGATION_ERROR_CODES.find((code) => code === message);
 }
 
 export interface WebRemoteControlWorkspaceReconnectRequestPayload {

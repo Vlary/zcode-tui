@@ -2091,6 +2091,15 @@ export const zcodeTaskMetaSchema = z.object({
   // off-peak 身份：与 cron 同款持久化策略——meta_json 单一来源 + tasks 表
   // off_peak_task_id 索引投影列（兜底/反查）。
   offPeakTaskId: nonEmptyStringSchema.optional(),
+  // harness 会话身份标记（与 cronAutomationId/offPeakTaskId 同类的 additive 身份字段）：
+  // 任务行由外部 agent harness（Claude Code / Gemini CLI 等的 ACP 适配器）驱动时写入，
+  // 随 meta_json 持久化。provider 是闭集（只有 glm），不承载 harness 身份。
+  harness: z
+    .object({
+      id: nonEmptyStringSchema,
+      name: z.string().optional(),
+    })
+    .optional(),
   unreadAt: z.number().int().nonnegative().optional(),
   status: zcodeTaskPersistStatusSchema.optional(),
   lastError: z

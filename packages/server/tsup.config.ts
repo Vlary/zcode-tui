@@ -56,6 +56,10 @@ export const SERVER_HTTP_EXTERNAL_DEPENDENCIES = [
   // 修复：云内容 ZIP 解包链路（services/cloud-content）引入 CJS 包 yauzl，内联进 ESM bundle 后
   // entry-http.js 加载即报 Dynamic require of "fs" is not supported；与 desktop 相同，外置交给 Node 原生加载。
   "yauzl",
+  // Web 模式 browser-use：@zcode/adapters/browser 被内联（纯 ESM，contracts/playwright 均为
+  // type-only），但它按需 `import("playwright-core")`。playwright-core 是带浏览器协议的 CJS 大包，
+  // 内联会触发 Dynamic require；外置后交给 Node 原生加载，staging 按 bare specifier 收集依赖闭包。
+  "playwright-core",
 ];
 
 export default defineConfig({
@@ -77,6 +81,9 @@ export default defineConfig({
     "@zcode/services",
     "@zcode/services/node",
     "@zcode/client",
+    // browser-use 的 ManagedCdp 运行时：workspace 包 exports 指向 dist，必须内联进 server
+    // bundle，否则独立 server 发行包里没有 @zcode/adapters 目录会解析失败。
+    "@zcode/adapters",
   ],
   // ssh2 / node-pty 含 .node native addon，不能被 esbuild 处理。
   // undici / axios 这类 CJS 依赖被内联进 ESM bundle 后，运行时会走到

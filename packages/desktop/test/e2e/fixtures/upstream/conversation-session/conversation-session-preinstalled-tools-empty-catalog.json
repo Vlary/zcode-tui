@@ -14,10 +14,7 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "Generate a concise title",
-          "E2E_LOP_EMPTY"
-        ]
+        "bodyIncludes": ["Generate a concise title", "E2E_LOP_EMPTY"]
       },
       "response": {
         "statusCode": 200,
@@ -40,14 +37,8 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "E2E_LOP_EMPTY_CHAT",
-          "E2E_LOP_EMPTY_CHAT_DONE"
-        ],
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ]
+        "bodyIncludes": ["E2E_LOP_EMPTY_CHAT", "E2E_LOP_EMPTY_CHAT_DONE"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
       },
       "response": {
         "statusCode": 200,

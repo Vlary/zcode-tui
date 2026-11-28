@@ -8,6 +8,7 @@ import type {
 import {
   RENDERER_ACTION_TRACE_MAX_BATCH_BYTES,
   RENDERER_ACTION_TRACE_MAX_BATCH_SPANS,
+  createLocalId,
 } from "@zcode/shared";
 import {
   resolveUserActionCatalogEntry,
@@ -129,7 +130,7 @@ export class RendererUserActionTelemetry implements UserActionTelemetry {
     }
 
     const active: ActiveAction = {
-      actionId: crypto.randomUUID(),
+      actionId: createLocalId(),
       entry,
       input,
       spanId: this.randomHex(8),
@@ -331,6 +332,13 @@ function defaultNow(): number {
 
 function randomHex(bytes: 8 | 16): string {
   const values = new Uint8Array(bytes);
-  crypto.getRandomValues(values);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(values);
+  } else {
+    // 仅用于 trace/span 展示标识；非安全上下文的最后兜底。
+    for (let index = 0; index < values.length; index += 1) {
+      values[index] = Math.floor(Math.random() * 256);
+    }
+  }
   return Array.from(values, (value) => value.toString(16).padStart(2, "0")).join("");
 }

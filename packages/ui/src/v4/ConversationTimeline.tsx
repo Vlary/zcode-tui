@@ -31,6 +31,7 @@ import { cn } from "@/components/lib/utils.js";
 import { runUserAction } from "@/lib/userActionTelemetry.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { useIsMobileCompactViewport } from "@/lib/mobileTextInput.js";
 import { logger } from "@/logger.js";
 import { ConversationTurnGroup } from "@/v4/ConversationTurnGroup.js";
 import {
@@ -427,6 +428,9 @@ function ConversationTimelineImpl({
   // 依赖必须是「有没有 slot」而不是 headerSlot 本身：后者是 ReactNode，宿主传的是内联 JSX，
   // 每次渲染都是新对象，会让 ResizeObserver 在流式输出期间每帧重建。
   const hasHeaderSlot = Boolean(headerSlot);
+  // FP5：min-w-0 收缩链是纯宽度布局行为——主界面 Web 窄视口与远控 compact 同权。
+  const isMobileCompactViewport = useIsMobileCompactViewport();
+  const compactLayout = compactForRemoteControl || isMobileCompactViewport;
   const [headerSlotHeight, setHeaderSlotHeight] = useState(0);
   useEffect(() => {
     const element = headerSlotRef.current;
@@ -1958,10 +1962,14 @@ function ConversationTimelineImpl({
       ref={timelineRootRef}
       className={cn(
         "relative flex min-h-0 flex-1 flex-col",
-        compactForRemoteControl && "min-w-0",
+        compactLayout && "min-w-0",
         // 原先消息层的 mask 靠 scroll 回调追赶合成滚动，快速滚动会闪黑并漏字。
         // 把底部留白移到视口外，由原生 overflow 裁剪；输入框仍在同一视口内 sticky。
-        hasBottomDock && !centeredEmptyLayout && !floatingComposerDock && "pb-4",
+        // FP4：viewport-fit=cover 后底部手势条会盖住输入区，窄视口补安全区。
+        hasBottomDock &&
+          !centeredEmptyLayout &&
+          !floatingComposerDock &&
+          (isMobileCompactViewport ? "pb-[calc(env(safe-area-inset-bottom)+0.5rem)]" : "pb-4"),
       )}
     >
       {selectionActions ? (
@@ -2027,7 +2035,7 @@ function ConversationTimelineImpl({
           // 分享选择面板展开时改为 overflow-hidden：scrollTop 与 scrollbar-gutter 都保持不变，
           // 但原生滚动条、滚轮和键盘翻页都不再能移动背景，勾选目标不会漂走。
           backgroundScrollLocked && "!overflow-y-hidden",
-          compactForRemoteControl && "min-w-0",
+          compactLayout && "min-w-0",
           // 导航恢复 12px 左侧间距后，正文同步避让，避免其 24px 命中区再次盖住行首。
           !hideTurnNavigator &&
             turnNavigatorQueryRowIds.size >= 2 &&

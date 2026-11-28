@@ -7,6 +7,8 @@
 import "core-js/stable/array/to-sorted";
 import "core-js/stable/array/to-reversed";
 import "core-js/stable/object/group-by";
+// 必须在任何会触碰 crypto 的模块之前安装非安全上下文兜底。
+import "./platform/nonSecureCryptoPolyfill.js";
 import { createWebPlatform } from "#src/platform/index.js";
 import { mobilePluginDiscoveryTelemetrySchema } from "@zcode/shared";
 import {
@@ -16,6 +18,7 @@ import {
   resolveWebRemoteControlRelayWsUrl,
   matchesWebRemoteControlRoutePath,
   resolveWebRemoteControlWorkspaceKey,
+  remoteHostIdFromWorkspaceIdentity,
 } from "@zcode/shared";
 /* eslint-disable max-lines -- Web 远程控制启动、错误页和 web 平台桥接暂时集中在入口编排。 */
 import type { ComponentProps } from "react";
@@ -44,6 +47,10 @@ import { WebCallbackPage } from "./auth/WebCallbackPage.js";
 import { WebLoginPage } from "./auth/WebLoginPage.js";
 import { createWebAuthService } from "./auth/webAuthService.js";
 import { WEB_ZAI_OAUTH_CONFIG, resolveWebAuthDevReturnTo } from "./auth/webZaiOAuthConfig.js";
+// Agent 浏览器观察面板：Web（standalone server）模式由 server 进程内无头 Chromium 提供状态与截图，
+// Agent 浏览器控制面板宿主（browser-control-web 模块）：作为 Root 的注入组件挂进右侧
+// Side Pane（web-browser-control tab），替代旧的右下角悬浮监视面板；只在 Web+Server 主界面注入。
+import { WebBrowserControlAutoReveal, WebBrowserControlPanel } from "./browser-control/index.js";
 import {
   ConversationShareLandingLoader,
   ConversationShareLandingStatus,
@@ -243,6 +250,8 @@ interface WebBootstrapResult {
   wsUrl: string;
   initialWorkspaceAbsPath?: string;
   initialWorkspaceIdentity?: string;
+  /** 持库 server 的 host 身份（从 server-info workspace identity 提取）。 */
+  baseWorkspaceHostId?: string;
   initialTaskId?: string;
   restoreSession?: boolean;
   allowOpenWorkspace?: boolean;
@@ -468,12 +477,19 @@ async function resolveWebBootstrap(): Promise<WebBootstrapResult> {
     }
     const serverInfo = (await response.json()) as Partial<ServerRemoteInfo>;
     const workspace = Array.isArray(serverInfo.workspaces) ? serverInfo.workspaces[0] : undefined;
+    // server-info 下发的 workspace identity 是持库 server 的本机身份键；提取其 host
+    // 部分注册为 base host，让树上任务/prepareSession 投影的同 host identity 按本地
+    // base services 解析，而不是停在「设备未连接」的 remote-waiting。
+    const baseWorkspaceHostId = workspace?.workspaceIdentity
+      ? (remoteHostIdFromWorkspaceIdentity(workspace.workspaceIdentity) ?? undefined)
+      : undefined;
     return {
       wsUrl,
       ...(workspace?.path ? { initialWorkspaceAbsPath: workspace.path } : {}),
       ...(workspace?.workspaceIdentity
         ? { initialWorkspaceIdentity: workspace.workspaceIdentity }
         : {}),
+      ...(baseWorkspaceHostId ? { baseWorkspaceHostId } : {}),
     };
   } catch {
     return { wsUrl };
@@ -815,8 +831,58 @@ export function createHomeOnlyWebRemoteControlServices(): RootServices {
   };
 }
 
-function resolveExternalRelayWsUrl(): string {
-  return resolveWebRemoteControlRelayWsUrl({ endpointOrigin: window.location.origin });
+// server-info 的 relay 配置由底座下发（字段宽松读取，兼容 relayWsUrl 平铺与 webRemoteControl.relayWsUrl 嵌套）；
+// 缺失或非法时回退构建注入与 origin 推导，不阻塞连接。
+function readServerInfoRelayWsUrl(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const nested = record.webRemoteControl;
+  const candidates = [
+    nested && typeof nested === "object"
+      ? (nested as Record<string, unknown>).relayWsUrl
+      : undefined,
+    record.relayWsUrl,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const trimmed = candidate.trim();
+    if (/^wss?:\/\//i.test(trimmed)) return trimmed;
+  }
+  return undefined;
+}
+
+let serverInfoRelayWsUrlPromise: Promise<string | undefined> | undefined;
+
+function fetchServerInfoRelayWsUrl(): Promise<string | undefined> {
+  // server-info 是部署级静态配置，页面生命周期内只取一次；失败不阻塞连接，直接回退。
+  serverInfoRelayWsUrlPromise ??= (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const response = await fetch("/api/server-info", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok) return undefined;
+      return readServerInfoRelayWsUrl(await response.json());
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+  return serverInfoRelayWsUrlPromise;
+}
+
+async function resolveExternalRelayWsUrl(): Promise<string> {
+  // 本地托管（zcode web，非官方域名）时 window.location.origin 上没有 relay；
+  // 优先用 server-info 下发的 relayWsUrl，其次构建注入（VITE_ 常量），最后才按 origin 推导。
+  const fromServerInfo = await fetchServerInfoRelayWsUrl();
+  if (fromServerInfo) return fromServerInfo;
+  return resolveWebRemoteControlRelayWsUrl({
+    endpointOrigin: window.location.origin,
+    overrideUrl: import.meta.env.VITE_ZCODE_WEB_REMOTE_CONTROL_RELAY_WS_URL,
+  });
 }
 
 function isZhLocale(): boolean {
@@ -1139,7 +1205,7 @@ async function bootstrapExternalRelayWebRemoteControl(
     (payload) => !terminated && !versionGuard.isBlocked() && transport.sendPayload(payload),
   );
   const transport = new WebRemoteControlTerminalTransport({
-    relayWsUrl: resolveExternalRelayWsUrl(),
+    relayWsUrl: await resolveExternalRelayWsUrl(),
     deviceSid: relayParams.deviceSid,
     deviceMid: relayParams.deviceMid,
     appVersion: relayParams.appVersion,
@@ -1574,9 +1640,11 @@ async function bootstrapExternalRelayWebRemoteControl(
             // 不进入 relay、Host 或 replayable 状态。
             assistantCodeCommentCardsEnabled
             initialWorkspaceAbsPath={bridge.workspacePath}
-            initialWorkspaceIdentity={
-              bridge.kind === "remote" ? bridge.workspaceIdentity : undefined
-            }
+            // 2026-11-23 workspace 归属修复：standalone server 的 local bridge 也会带
+            // workspaceIdentity（与树上任务投影同构）。此前只透传 kind==="remote" 的
+            // identity，server 场景手机端以 path 为 key 建会话，CLI 校验归属报
+            // not owned。identity 缺失（旧桌面）保持 undefined。
+            initialWorkspaceIdentity={bridge.workspaceIdentity}
             initialTaskId={bridge.initialTaskId}
             initialTaskDraft={initialTaskDraft}
             composerClientNamespace={`mobile:${relayParams.deviceMid ?? relayParams.deviceSid}`}
@@ -1882,13 +1950,18 @@ async function bootstrapWebApp() {
             platform={platform}
             initialWorkspaceAbsPath={bootstrap.initialWorkspaceAbsPath}
             initialWorkspaceIdentity={bootstrap.initialWorkspaceIdentity}
+            baseWorkspaceHostId={bootstrap.baseWorkspaceHostId}
             initialTaskId={bootstrap.initialTaskId}
             restoreSession={bootstrap.restoreSession}
             allowOpenWorkspace={bootstrap.allowOpenWorkspace}
             preferDirectoryBrowser
             supportsEmbeddedBrowser={false}
             allowRemoteWorkspace={false}
+            webBrowserControlPane={WebBrowserControlPanel}
+            webBrowserControlAutoReveal={WebBrowserControlAutoReveal}
           />
+          {/* 旧的右下角悬浮监视面板（BrowserControlMonitor）已移除：Agent 浏览器观察/操控
+              由注入 Root 的 Side Pane 面板承接（评审裁定：IAB 面板落地即删除悬浮组件）。 */}
         </ZCodeIntlProvider>
       </AppErrorBoundary>,
     );

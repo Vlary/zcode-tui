@@ -25,6 +25,26 @@ const serverRemoteInfoBaseShape = {
   authRequired: z.boolean(),
 };
 
+/**
+ * Web 远程控制被控端（device relay）配置：随 /api/server-info 下发，供手机页取
+ * relay WS 地址。enabled=false 表示本 Server 未启用被控（无凭据或未开 env 门禁）。
+ * 2026-11-22 语义拆分：enabled 只表达 env 配置启用（isWebRemoteControlEnabled），不再
+ * 混入启动时 relay 连接结果快照；连接健康改由 connectionStatus（启动装配结果）与
+ * /api/web-remote-control/pairing（实时状态）下发，消除「同一概念两处不同语义」——
+ * 旧语义在 relay auth-required 时把 enabled 置 false，与 pairing 端点「远控已尝试启用」
+ * 的 enabled=true 互相矛盾，也易被误读成配置被关闭。旧客户端按 optional 字段忽略。
+ */
+export const serverWebRemoteControlInfoSchema = z
+  .object({
+    enabled: z.boolean(),
+    relayWsUrl: z.string().min(1),
+    endpointOrigin: z.string().trim().min(1).optional(),
+    connectionStatus: z.enum(["started", "auth-required"]).optional(),
+  })
+  .strict();
+
+export type ServerWebRemoteControlInfo = z.infer<typeof serverWebRemoteControlInfoSchema>;
+
 export const serverRemoteInfoSchema = z.object({
   ...serverRemoteInfoBaseShape,
   workspaces: z.array(serverRemoteWorkspaceInfoSchema),
@@ -44,6 +64,7 @@ export const serverRemoteInfoSchema = z.object({
     processResourceTelemetry: z.boolean().optional(),
     remoteConversationTelemetry: z.boolean().optional(),
   }),
+  webRemoteControl: serverWebRemoteControlInfoSchema.optional(),
 });
 
 export const serverRemoteInfoOutputSchema = z
@@ -69,6 +90,7 @@ export const serverRemoteInfoOutputSchema = z
         remoteConversationTelemetry: z.boolean().optional(),
       })
       .strict(),
+    webRemoteControl: serverWebRemoteControlInfoSchema.optional(),
   })
   .strict();
 
