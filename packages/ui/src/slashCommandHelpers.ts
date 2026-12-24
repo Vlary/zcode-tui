@@ -3,6 +3,7 @@
  */
 import { $getRoot, $getSelection, $isRangeSelection, $isTextNode } from "lexical";
 import type { AgentSummary, Locale, SkillSummary, ZCodeSlashCommand } from "@zcode/shared";
+import type { HarnessCommand } from "@zcode/shared/zcode-protocol-v4";
 import type { MentionItem } from "@/mentions/mentionTypes.js";
 import { mapSubagentsToMentionItemsForTest } from "@/mentions/providers/subagentsMentionProvider.js";
 import { mapSkillsToMentionItemsForTest } from "@/mentions/providers/skillsMentionProvider.js";
@@ -25,6 +26,12 @@ export interface SlashCommandPluginProps {
    * 追加"选中即执行 UI 行为"的命令，不参与发送，也不写回 CLI 命令列表。
    */
   appCommands?: readonly AppSlashCommand[];
+  /**
+   * 外部 agent harness 的命令目录（快照 config.harness.commands）。undefined = 非
+   * harness 模式（行为与既有完全一致）；给出时命令建议只来自该目录（忽略 CLI catalog
+   * 与 appCommands，技能/子智能体分组为空），面板 `/` 数据面整体切换到 harness。
+   */
+  externalCommands?: readonly HarnessCommand[];
 }
 
 /** App 层斜杠命令：选中即执行 UI 行为（不插入 mention、不发送）。 */
@@ -67,6 +74,38 @@ export function buildAppSlashCommandSuggestions(
 
 export function isAppSlashCommandSuggestion(suggestion: PromptInputSuggestionItem): boolean {
   return suggestion.id.startsWith(APP_SLASH_SUGGESTION_ID_PREFIX);
+}
+
+const EXTERNAL_SLASH_SUGGESTION_ID_PREFIX = "harness-slash:";
+
+/**
+ * harness 命令目录 → `/` 面板建议。与 buildSlashSuggestions 的关键差异：不过滤 `plan`
+ * （plan 是 ZCode Composer 的本地操作，但 harness 的 plan 是外部 agent 自己的命令，
+ * 必须原样插入文本交给它解释）；label 参考 inputHint 的既有用法。
+ */
+export function buildExternalSlashCommandSuggestions(
+  commands: readonly HarnessCommand[],
+): PromptInputSuggestionItem[] {
+  return commands.flatMap((command) => {
+    const value = normalizeSlashCommandValue(command.name);
+    if (!value) {
+      return [];
+    }
+    return [
+      {
+        id: `${EXTERNAL_SLASH_SUGGESTION_ID_PREFIX}${value}`,
+        trigger: "/",
+        value,
+        label: command.inputHint?.trim() || `/${value}`,
+        description: command.description,
+        keywords: [...new Set([value, command.name, command.description, command.inputHint ?? ""])],
+      },
+    ];
+  });
+}
+
+export function isExternalSlashCommandSuggestion(suggestion: PromptInputSuggestionItem): boolean {
+  return suggestion.id.startsWith(EXTERNAL_SLASH_SUGGESTION_ID_PREFIX);
 }
 
 /**

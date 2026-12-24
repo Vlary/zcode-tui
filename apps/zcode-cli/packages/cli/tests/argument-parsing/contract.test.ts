@@ -40,3 +40,17 @@ test("协议入口识别与普通 prompt 调用保持分离", () => {
   assert.equal(contract.isProtocolServerInvocation(["agent-server"]), true);
   assert.equal(contract.isProtocolServerInvocation(["--prompt", "app-server"]), false);
 });
+
+test("app-server 的 --standalone 独立模式标志可解析且缺省关闭", () => {
+  const standalone = contract.parseGlobalArgs(["app-server", "--standalone"]);
+  assert.equal(standalone.positionals[0], "app-server");
+  assert.equal(standalone.values.standalone, true);
+  // 协议入口识别不受新标志影响：它仍是 app-server 协议命令。
+  assert.equal(contract.isProtocolServerInvocation(["app-server", "--standalone"]), true);
+
+  const plain = contract.parseGlobalArgs(["app-server"]);
+  assert.equal(plain.values.standalone, undefined);
+
+  // 只接受 boolean 形态：`--standalone=<值>` 在严格解析器里仍是非法参数。
+  assert.throws(() => contract.parseGlobalArgs(["app-server", "--standalone=1"]));
+});

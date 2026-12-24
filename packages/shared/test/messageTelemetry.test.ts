@@ -1128,7 +1128,11 @@ describe("message_completion 失败轮归因（turn.failure）", () => {
   it("收到归因后以用户中断收口时三字段为空串（只在失败终态写入）", async () => {
     const t = setup();
     t.fact("turn-error", failure);
-    t.fact("turn-done", { kind: "turn.terminal", status: "interrupted", errorCode: "USER_INTERRUPT" });
+    t.fact("turn-done", {
+      kind: "turn.terminal",
+      status: "interrupted",
+      errorCode: "USER_INTERRUPT",
+    });
     expect((await t.completion())[0]?.eventExtraDetail).toMatchObject({
       status: "user_interrupt",
       error_type: "USER_INTERRUPT",
@@ -1342,7 +1346,13 @@ describe("message_completion 中断来源 interrupt_source", () => {
     revokeLate();
     t.end("e", "interrupted");
     const results = (await t.completions()).map((c) => c.interrupt_source);
-    expect(results).toEqual(["unknown", "stop_button", "stop_escape", "stop_button", "stop_escape"]);
+    expect(results).toEqual([
+      "unknown",
+      "stop_button",
+      "stop_escape",
+      "stop_button",
+      "stop_escape",
+    ]);
   });
 
   it("别的会话的意图不影响本会话", async () => {

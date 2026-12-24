@@ -8,6 +8,7 @@ import {
   LOCAL_TTFT_MAX_PENDING,
   LOCAL_TTFT_TTL_MS,
   LOCAL_TTFT_CLOCK_TTL_MS,
+  createLocalId,
   localTtftNow,
   type LocalTtftContext,
   type LocalTtftCalibration,
@@ -61,7 +62,7 @@ export class LocalTtftObserver {
     if (this.readForeground) this.visibility(this.readForeground());
     const context: LocalTtftContext = {
       version: 1,
-      observationId: crypto.randomUUID(),
+      observationId: createLocalId(),
       ...(this.localOnly ? { localOnly: true as const } : {}),
     };
     const now = this.now();

@@ -10,26 +10,48 @@ export type OpenTabLauncherItemId =
   | "review"
   | "terminal"
   | "browser"
+  | "web-browser-control"
   | "developer-tools";
 
 export function resolveOpenTabLauncherItemIds({
   developerToolsEnabled,
-  isOfficeMode,
-  canOpenSites,
-  canOpenSelectionSideConversation,
+  isOfficeMode = false,
+  canOpenSelectionSideConversation = false,
+  canOpenSites = false,
+  webBrowserControlAvailable = false,
 }: {
   developerToolsEnabled: boolean;
-  isOfficeMode: boolean;
-  canOpenSites: boolean;
-  canOpenSelectionSideConversation: boolean;
+  isOfficeMode?: boolean;
+  canOpenSelectionSideConversation?: boolean;
+  canOpenSites?: boolean;
+  /** Web（standalone server）Agent 浏览器控制面板宿主是否注入；与 webview 面板独立门控。 */
+  webBrowserControlAvailable?: boolean;
 }): OpenTabLauncherItemId[] {
-  // 办公模式只隐藏新建终端和审查入口；不能因固定六项而破坏既有模式约束。
-  const ids: OpenTabLauncherItemId[] = ["files", "browser", "terminal", "review"];
+  // 上游 v4.2.0：browser / review 始终列出；不支持内嵌浏览器时由面板把 browser 点击映射为
+  // 「不可用」提示（toast），已有 git 标签也不再隐藏 review 入口。
+  const itemIds: OpenTabLauncherItemId[] = ["files", "browser", "terminal", "review"];
+
+  // 评审修订（app-shell 语义）：截图流控制面板是独立入口，不与 webview browser 项绑定，
+  // Web+Server 壳（supportsEmbeddedBrowser=false）也能打开。
+  if (webBrowserControlAvailable) {
+    itemIds.push("web-browser-control");
+  }
+
   // 入口与实际打开能力共用条件，避免草稿、手机或远端出现无法执行的任务级操作。
-  if (canOpenSites) ids.push("sites");
-  if (canOpenSelectionSideConversation) ids.push("selection-side-conversation");
-  if (developerToolsEnabled) ids.push("developer-tools");
-  return ids.filter((id) => !isOfficeMode || (id !== "terminal" && id !== "review"));
+  if (canOpenSites) {
+    itemIds.push("sites");
+  }
+
+  if (canOpenSelectionSideConversation) {
+    itemIds.push("selection-side-conversation");
+  }
+
+  if (developerToolsEnabled) {
+    itemIds.push("developer-tools");
+  }
+
+  // 办公模式只隐藏新建终端和审查入口；不能因固定六项而破坏既有模式约束。
+  return itemIds.filter((id) => !isOfficeMode || (id !== "terminal" && id !== "review"));
 }
 
 export function shouldOfferSelectionSideConversation({

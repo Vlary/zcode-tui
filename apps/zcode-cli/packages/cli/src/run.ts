@@ -23,6 +23,9 @@ import { runEmbeddedSearchCli } from "./internal-search/embedded-search-cli.js";
 import { runCommandsCommand } from "./commands-command.js";
 import { resolveCliCwd } from "./cwd.js";
 import { runLoginCommand, runLogoutCommand } from "./login-command.js";
+import { runConnectCommand } from "./connect-command.js";
+import { runAcpServer } from "./acp-bridge.js";
+import { runWebCommand } from "./web-command.js";
 import { CLI_COMMAND_NAME, CLI_PROCESS_NAME } from "./process-name.js";
 import { isPluginHostInvocation, runPluginHostCommand } from "./plugin-host-command.js";
 import { isDwfChildInvocation, runDwfChildCommand } from "./dwf-child-command.js";
@@ -264,6 +267,7 @@ const runZCodeProtocolCommand = async (
   deps: RunDependencies,
   presentationSurface: PresentationSurface,
   prepareStorageOnly = false,
+  standalone = false,
 ): Promise<number> => {
   try {
     const env = prepareCliRuntimeEnv(deps.env ?? process.env);
@@ -298,6 +302,9 @@ const runZCodeProtocolCommand = async (
       output: ctx.stdout,
       presentationSurface,
       prepareStorageOnly,
+      // `--standalone` 只对没有宿主推送账户配置的 stdio 宿主开放（`zcode acp` 自用）；
+      // 缺省 false 时入口行为与宿主内 app-server 完全一致。
+      ...(standalone ? { standalone: true } : {}),
       version,
     });
     return 0;
@@ -364,6 +371,12 @@ export const run = async (ctx: RunContext, deps: RunDependencies = {}): Promise<
 
   if (ctx.argv[0] === "hooks") {
     return await runHooksCommand(ctx, deps, version);
+  }
+
+  // web 的子命令选项（--port/--host/--open/--no-build）不在全局严格 parseArgs 的
+  // 注册表内，与 hooks 同理必须在全局解析前按首参数分发；web-command 自行解析参数。
+  if (ctx.argv[0] === "web") {
+    return await runWebCommand(ctx, ctx.argv.slice(1));
   }
 
   let parsed: ReturnType<typeof parseGlobalArgs>;
@@ -687,6 +700,9 @@ export const run = async (ctx: RunContext, deps: RunDependencies = {}): Promise<
         commandDeps,
         presentationSurface,
         parsed.values["prepare-storage"] === true,
+        // agent-server 是宿主（server/agent service）拉起的协议子进程，账户配置只能由
+        // 宿主推送；--standalone 只属于 app-server 的自持凭据模式。
+        parsed.positionals[0] === "app-server" && parsed.values.standalone === true,
       );
     case "doctor":
       return runDoctor(ctx, options, workingDirectory);
@@ -700,6 +716,12 @@ export const run = async (ctx: RunContext, deps: RunDependencies = {}): Promise<
       );
     case "logout":
       return await runLogoutCommand(ctx, options, commandDeps);
+    case "connect":
+      return runConnectCommand(ctx, options, parsed.positionals.slice(1));
+    case "acp":
+      return await runAcpServer(ctx);
+    case "web":
+      return await runWebCommand(ctx, parsed.positionals.slice(1), options);
     case "commands":
       return await runCommandsCommand(ctx, options, commandDeps, parsed.positionals.slice(1));
     case "plugin":

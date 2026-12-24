@@ -58,7 +58,10 @@ export function readPeArchs(filePath) {
   const buffer = readFileSync(filePath);
   if (buffer.length < 0x40 || buffer.toString("ascii", 0, 2) !== "MZ") return [];
   const peOffset = buffer.readUInt32LE(0x3c);
-  if (peOffset > buffer.length - 6 || buffer.toString("binary", peOffset, peOffset + 4) !== "PE\u0000\u0000") {
+  if (
+    peOffset > buffer.length - 6 ||
+    buffer.toString("binary", peOffset, peOffset + 4) !== "PE\u0000\u0000"
+  ) {
     return [];
   }
   const arch = PE_ARCH_BY_MACHINE.get(buffer.readUInt16LE(peOffset + 4));

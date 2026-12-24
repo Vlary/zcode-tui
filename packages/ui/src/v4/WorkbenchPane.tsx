@@ -49,6 +49,10 @@ import {
   type SessionsIndexScope,
 } from "@/v4/sessionsIndexRegistry.js";
 import { rectStyle, type RectExpr } from "@/v4/workbenchLayout.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import type {
   ChatSearchResultHighlightRequest,
   ConversationFindMatchState,
@@ -273,12 +277,23 @@ export interface WorkbenchLeafPaneProps {
   ) => void;
 }
 
-function workspaceBadgeFor(scope: PaneWorkspaceScope): PaneWorkspaceBadge {
+function workspaceBadgeFor(
+  scope: PaneWorkspaceScope,
+  baseWorkspaceHostIds: readonly string[],
+): PaneWorkspaceBadge {
   const label = scope.workspacePath.split(/[\\/]/).filter(Boolean).pop() ?? scope.workspacePath;
+  // Web 直连独立 Server 的 identity 是持库宿主自己的本机身份键；命中 base host 时不是远程 pane，
+  // 否则分屏非 primary pane 徽标会显示「远程」字样。
+  const remote =
+    Boolean(scope.remoteSessionId) ||
+    Boolean(
+      scope.workspaceIdentity &&
+        !isBaseWorkspaceHostIdentity(scope.workspaceIdentity, baseWorkspaceHostIds),
+    );
   return {
     label,
     workspacePath: scope.workspacePath,
-    remote: Boolean(scope.workspaceIdentity || scope.remoteSessionId),
+    remote,
   };
 }
 
@@ -300,6 +315,9 @@ export function WorkbenchLeafPane({
 }: WorkbenchLeafPaneProps) {
   const isPrimary = paneId === V4_PRIMARY_PANE_ID;
   const isGroupPrimary = isPrimary && Boolean(primaryBinding);
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const scope = useMemo<PaneWorkspaceScope>(() => {
     if (!isPrimary && binding) {
       return binding.workspaceScope;
@@ -431,7 +449,11 @@ export function WorkbenchLeafPane({
           feedbackModelSource
           allowEscapeStopOutsidePane={shell.allowEscapeStopOutsidePane}
           onClosePane={isPrimary ? undefined : handleClosePane}
-          workspaceBadge={!isPrimary && !isShellWorkspace ? workspaceBadgeFor(scope) : undefined}
+          workspaceBadge={
+            !isPrimary && !isShellWorkspace
+              ? workspaceBadgeFor(scope, baseWorkspaceHostIds)
+              : undefined
+          }
           draftComposerHeader={isPrimary && !primaryBinding ? shell.draftComposerHeader : undefined}
           // 草稿页头才需要上行拖拽控制器。普通会话上传它会把 Composer 的闭包送回壳层，
           // 再经壳层回调连回旧 SessionPane，形成跨会话的 snapshot / store 保留链。

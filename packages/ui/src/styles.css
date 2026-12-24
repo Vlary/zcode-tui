@@ -200,32 +200,28 @@ body {
   font-family: "ZCode Han JP";
   font-weight: 400;
   src: local("HiraginoSans-W3"), local("Hiragino Sans W3");
-  unicode-range:
-    U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+  unicode-range: U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
 @font-face {
   font-family: "ZCode Han JP";
   font-weight: 700;
   src: local("HiraginoSans-W6"), local("Hiragino Sans W6");
-  unicode-range:
-    U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+  unicode-range: U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
 @font-face {
   font-family: "ZCode Han SC";
   font-weight: 400;
   src: local("HiraginoSansGB-W3"), local("Hiragino Sans GB W3");
-  unicode-range:
-    U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+  unicode-range: U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
 @font-face {
   font-family: "ZCode Han SC";
   font-weight: 700;
   src: local("HiraginoSansGB-W6"), local("Hiragino Sans GB W6");
-  unicode-range:
-    U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+  unicode-range: U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
 :root:lang(ja) {
@@ -975,12 +971,14 @@ body {
 }
 
 /* 以滚动区外的会话容器计宽，系统切换覆盖式/占位式时正文和输入框保持对齐。 */
-:is(.platform-mac-desktop, .platform-windows-desktop, .platform-linux-desktop) .v4-conversation-inset {
+:is(.platform-mac-desktop, .platform-windows-desktop, .platform-linux-desktop)
+  .v4-conversation-inset {
   width: min(100%, calc(100cqw - 2 * var(--conversation-inset, 16px)));
   margin-inline: auto;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.platform-mac-desktop, .platform-windows-desktop, .platform-linux-desktop) .v4-conversation-inset {
+  :is(.platform-mac-desktop, .platform-windows-desktop, .platform-linux-desktop)
+    .v4-conversation-inset {
     transition: --conversation-inset 150ms ease-out;
   }
 }

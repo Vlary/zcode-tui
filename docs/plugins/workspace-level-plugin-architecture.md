@@ -386,7 +386,7 @@ Workspace-level E2E feature 分组如下：
 | ------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | User/Workspace scope UI         | `WPL-001` | 两级配置视图共享 Host 候选；User 不受项目覆盖污染；Workspace inheritance/override 与 A/B 隔离                                         |
 | enabled 状态优先级              | `WPL-002` | Workspace 显式 true/false 覆盖 User，缺 key 继承                                                                                      |
-| options 深合并                  | `WPL-003` | 忽略仓库选项；显式保存到私有存储后按 Plugin/key 合并，未覆盖 User option 保留；清除回退与项目隔离                                                                                           |
+| options 深合并                  | `WPL-003` | 忽略仓库选项；显式保存到私有存储后按 Plugin/key 合并，未覆盖 User option 保留；清除回退与项目隔离                                     |
 | sensitive/secret                | `WPL-004` | Workspace 可保存并运行；UI/log/provider/mobile artifact 不泄露原值                                                                    |
 | Plugin 全组件直达 runtime       | `WPL-005` | Hook/Skill/Command/Agent/MCP 无 trust/approval 即进入新 Session                                                                       |
 | 缺包行为                        | `WPL-006` | 只显示 missing，不自动安装；显式安装后才可运行                                                                                        |
@@ -505,15 +505,15 @@ Settings / CLI explicit workspace configure
 
 已安装插件仍按既有启停策略进入 runtime，但插件身份不授予仓库选项信任。tracked `.zcode/config.json` 不能改变插件 runtime 参数；显式配置的项目值保留在用户目录。即使插件在模块顶层探测或启动解释器，也只能消费可信配置值。
 
-| Boundary                        | Decision                                                      |
-| ------------------------------- | ------------------------------------------------------------- |
-| Workspace Plugin enable         | 按既有启停规则进入新 App resolution                           |
+| Boundary                        | Decision                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------- |
+| Workspace Plugin enable         | 按既有启停规则进入新 App resolution                                                |
 | Workspace Plugin dirs、options  | 目录插件待信任，用户逐个信任后新会话加载；仓库选项忽略，项目选项显式保存到私有文件 |
-| Plugin Hook/Skill/Command/Agent | 随已启用 Plugin 激活                                          |
-| Plugin MCP                      | 直接进入 runtime，无独立 approval                             |
-| 顶层 project hooks/MCP/Agent    | 保持既有安全合同                                              |
-| sensitive value persistence     | User/Workspace 均保存到用户私有文件，workspace 普通值也适用   |
-| sensitive value output          | UI/log/diagnostic/provider/mobile artifact 必须脱敏           |
+| Plugin Hook/Skill/Command/Agent | 随已启用 Plugin 激活                                                               |
+| Plugin MCP                      | 直接进入 runtime，无独立 approval                                                  |
+| 顶层 project hooks/MCP/Agent    | 保持既有安全合同                                                                   |
+| sensitive value persistence     | User/Workspace 均保存到用户私有文件，workspace 普通值也适用                        |
+| sensitive value output          | UI/log/diagnostic/provider/mobile artifact 必须脱敏                                |
 
 ## 13. Evidence and source boundary
 

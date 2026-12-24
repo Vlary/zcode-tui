@@ -18,6 +18,7 @@ export interface BrowserAmbientContextExecutor {
     remoteSessionId?: string;
     clientMode: BrowserClientMode;
     sessionContext: "live" | "cached";
+    source?: "ambient-context";
   }): Promise<BrowserBackendDescriptor[]>;
   execute(input: {
     requestId: string;
@@ -32,6 +33,7 @@ export interface BrowserAmbientContextExecutor {
     remoteSessionId?: string;
     clientMode: BrowserClientMode;
     sessionContext: "live" | "cached";
+    source?: "ambient-context";
     command: BrowserCommand;
   }): Promise<{ ok: boolean; [key: string]: unknown }>;
 }
@@ -76,6 +78,11 @@ export async function collectBrowserAmbientContext(
     ...(target.remoteSessionId ? { remoteSessionId: target.remoteSessionId } : {}),
     clientMode,
     sessionContext: "live" as const,
+    // 2026-11-23 面板常开修复：ambient 收集是每条消息前的只读探测，不是 agent 对浏览器的
+    // 真实使用。带上来源标记让宿主（serverBrowserControl）不把它点亮为「agent 浏览器活动」，
+    // 否则纯聊天也会触发面板自动展开。真实使用走 interaction/browserList、browserExecute，
+    // 不带该标记。
+    source: "ambient-context" as const,
   };
 
   try {

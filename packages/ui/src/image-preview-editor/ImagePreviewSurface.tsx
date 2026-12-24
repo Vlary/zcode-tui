@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input.js";
 import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
+import { createLocalId } from "@zcode/shared";
 import type { ImagePreviewSurfaceProps } from "@/image-preview-editor/contract.js";
 import { captureImageComposerTarget } from "@/image-preview-editor/composerTarget.js";
 import { AnnotationLayer, exportAnnotatedImage } from "@/image-preview-editor/annotations.js";
@@ -223,7 +224,7 @@ export function ImagePreviewSurface({
     if (tool === "text") {
       if (textDraft?.text?.trim()) commit([...history.present, textDraft]);
       setTextDraft({
-        id: crypto.randomUUID(),
+        id: createLocalId(),
         tool: "text",
         color,
         width: Math.max(2, 4 / fit),
@@ -244,7 +245,7 @@ export function ImagePreviewSurface({
       return;
     }
     const mark: Annotation = {
-      id: crypto.randomUUID(),
+      id: createLocalId(),
       tool,
       color,
       width: Math.max(2, 3 / fit),

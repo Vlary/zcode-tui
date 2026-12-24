@@ -166,6 +166,16 @@ export interface ZCodeTaskIndexSyncer {
    * 手机 host command queue 只能以这个事件作为继续发送下一条的边界。
    */
   onSessionReadyEvent: Event<ZCodeTaskIndexReadyEvent>;
+  /**
+   * additive（fork）：外部 harness 会话的 turn 终态通知。harness 会话不在
+   * sessions-index 摄入里，turn 终态由 harness 任务索引同步器落行后调用本方法，
+   * 复用同一 ready/terminal 事件边界让手机 host command queue 续发下一条。
+   * 只触发事件，不做 mirrorSummary/resyncTaskIndexRowFromAgent 等 CLI 会话回源。
+   */
+  notifyExternalSessionTerminal(
+    target: ZCodeAgentSessionTarget,
+    outcome: { failed: boolean },
+  ): void;
   /** 仅观察已经存在的订阅，不为自动归档创建 runtime 或第二份 phase 状态。 */
   activeTaskRefs(): Array<{ workspacePath: string; workspaceIdentity?: string; taskId: string }>;
   /** 释放所有 v4 订阅和 workspace emitter；不关闭注入的 taskIndexRepo。 */
@@ -1844,6 +1854,23 @@ export function createZCodeTaskIndexSyncer(
     onSessionTerminalEvent: terminalEventEmitter.event,
 
     onSessionReadyEvent: readyEventEmitter.event,
+
+    notifyExternalSessionTerminal(target, outcome): void {
+      if (disposed) return;
+      // 构造 emitTerminalAndReady 需要的最小合法 SessionSummary（它只读 phase）；
+      // 不走 mirrorSummary/resyncTaskIndexRowFromAgent——那些是针对 CLI 会话的
+      // sessions-index 回源，harness 行由调用方（harness 任务索引同步器）落行。
+      emitTerminalAndReady(target, {
+        sessionId: target.sessionId,
+        workspaceId: resolveWorkspaceKey(target),
+        title: "",
+        phase: outcome.failed ? "error" : "completedSuccess",
+        sessionEnded: true,
+        hasBackgroundWork: false,
+        lastActivityAt: Date.now(),
+        createdAt: Date.now(),
+      });
+    },
 
     disposeAll(): void {
       disposed = true;

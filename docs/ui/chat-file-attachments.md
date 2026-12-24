@@ -229,6 +229,7 @@ row.attachments
     输入框不会 revoke 它，直接交给 tab，不把大视频整份读进内存。
   - 右侧面板状态只在 renderer 内存（`taskSidePaneMemory`），不落盘、不过 IPC，所以 tab 可以直接
     持有 `Blob`；关闭 tab 后随状态一起释放。
+
 - 读取来源随 tab 组件挂载创建，卸载或关闭 tab 时 abort 在途请求并 revoke objectUrl；点击方只发出
   打开意图，不持有读取状态，不加超时。
 

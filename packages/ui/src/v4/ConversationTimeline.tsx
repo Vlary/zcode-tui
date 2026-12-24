@@ -31,6 +31,7 @@ import { cn } from "@/components/lib/utils.js";
 import { runUserAction } from "@/lib/userActionTelemetry.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { useIsMobileCompactViewport } from "@/lib/mobileTextInput.js";
 import { logger } from "@/logger.js";
 import { ConversationTurnGroup } from "@/v4/ConversationTurnGroup.js";
 import {
@@ -432,6 +433,9 @@ function ConversationTimelineImpl({
   // 依赖必须是「有没有 slot」而不是 headerSlot 本身：后者是 ReactNode，宿主传的是内联 JSX，
   // 每次渲染都是新对象，会让 ResizeObserver 在流式输出期间每帧重建。
   const hasHeaderSlot = Boolean(headerSlot);
+  // FP5：min-w-0 收缩链是纯宽度布局行为——主界面 Web 窄视口与远控 compact 同权。
+  const isMobileCompactViewport = useIsMobileCompactViewport();
+  const compactLayout = compactForRemoteControl || isMobileCompactViewport;
   const [headerSlotHeight, setHeaderSlotHeight] = useState(0);
   useEffect(() => {
     const element = headerSlotRef.current;
@@ -1961,7 +1965,7 @@ function ConversationTimelineImpl({
   return (
     <div
       ref={timelineRootRef}
-      className={cn("relative flex min-h-0 flex-1 flex-col", compactForRemoteControl && "min-w-0")}
+      className={cn("relative flex min-h-0 flex-1 flex-col", compactLayout && "min-w-0")}
     >
       {selectionActions ? (
         <ConversationSelectionTooltip
@@ -2026,7 +2030,7 @@ function ConversationTimelineImpl({
           // 分享选择面板展开时改为 overflow-hidden：scrollTop 与 scrollbar-gutter 都保持不变，
           // 但原生滚动条、滚轮和键盘翻页都不再能移动背景，勾选目标不会漂走。
           backgroundScrollLocked && "!overflow-y-hidden",
-          compactForRemoteControl && "min-w-0",
+          compactLayout && "min-w-0",
           // 正文与输入框的间距由共同内容层提供，避免重复计算 gutter。
           !floatingComposerDock &&
             !centeredEmptyLayout &&
@@ -2190,13 +2194,16 @@ function ConversationTimelineImpl({
                   "[anchor-scope:--conversation-composer] [&_[data-composer-layout]]:[anchor-name:--conversation-composer] after:pointer-events-auto after:absolute after:inset-x-0 after:bottom-0 after:top-1/2 after:z-0 after:content-[''] after:supports-[top:anchor(--conversation-composer_center)]:[top:anchor(--conversation-composer_center,50%)] after:[background:linear-gradient(to_bottom,transparent,var(--color-background)_calc(100%_-_16px_-_var(--radius-2xl,16px)))]",
                 // 浮窗形态：滚动容器与内容层都没有定位，absolute 的包含块是时间线根节点，
                 // 输入区贴在时间线底部、不随消息滚动，也不被滚动容器裁剪。
+                // FP4：viewport-fit=cover 后底部手势条会盖住输入区，窄视口补安全区。
                 floatingComposerDock
                   ? "absolute inset-x-0 bottom-0"
                   : responsiveCenteredEmptyLayout
                     ? "mt-3 shrink-0"
                     : centeredEmptyLayout
                       ? "shrink-0"
-                      : "sticky bottom-0 pb-4",
+                      : isMobileCompactViewport
+                        ? "sticky bottom-0 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]"
+                        : "sticky bottom-0 pb-4",
               )}
             >
               <div

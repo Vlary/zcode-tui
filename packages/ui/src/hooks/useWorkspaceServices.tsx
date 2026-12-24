@@ -3,6 +3,7 @@ import { Event, ProxyChannel, type IChannel } from "@zcode/rpc";
 import { useMemo } from "react";
 import { useOptionalServices, useServices } from "@/hooks/useServices.js";
 import {
+  isBaseWorkspaceHostIdentity,
   useRemoteWorkspaceSessionStore,
   type RemoteWorkspaceSession,
 } from "@/store/remoteWorkspaceSessionStore.js";
@@ -80,10 +81,16 @@ export function resolveBaseWorkspaceServices(
   return registeredBaseServices ?? contextServices;
 }
 
-function hasRemoteWorkspaceMetadata(tab: WorkspaceServiceTargetTab | null | undefined): boolean {
-  return Boolean(
-    tab?.workspaceIdentity?.trim() || tab?.remoteSessionId?.trim() || tab?.remoteTarget,
-  );
+function hasRemoteWorkspaceMetadata(
+  tab: WorkspaceServiceTargetTab | null | undefined,
+  baseWorkspaceHostIds?: readonly string[],
+): boolean {
+  // Web 直连独立 Server 的 tab 带 server 本机身份（remote:server:<id>:<path>），不是远程
+  // attachment 元数据；不排除会把整个会话面判成 remote-waiting（composer 永远「设备未连接」）。
+  if (tab?.workspaceIdentity?.trim()) {
+    return !isBaseWorkspaceHostIdentity(tab.workspaceIdentity, baseWorkspaceHostIds);
+  }
+  return Boolean(tab?.remoteSessionId?.trim() || tab?.remoteTarget);
 }
 
 export function resolveWorkspaceServiceIsRemoteTarget(params: {
@@ -94,7 +101,19 @@ export function resolveWorkspaceServiceIsRemoteTarget(params: {
   activeWorkspaceIdentity?: string | null;
   activeTab?: WorkspaceServiceTargetTab | null;
   workspaceTabs?: readonly WorkspaceServiceTargetTab[];
+  /** base 连接直连持库宿主的 host 身份（Web 直连独立 Server）；命中时按本地执行。 */
+  baseWorkspaceHostIds?: readonly string[];
 }): boolean {
+  // Web 直连独立 Server：树上任务与 prepareSession 投影的 workspaceIdentity 是持库
+  // server 的本机身份键，不是待连接的远程 attachment。命中 base 注册的 host 时按本地
+  // base services 执行；桌面端远程 workspace 不注册 base host，维持原 fail-closed。
+  if (
+    isBaseWorkspaceHostIdentity(params.workspaceIdentity, params.baseWorkspaceHostIds) ||
+    isBaseWorkspaceHostIdentity(params.activeWorkspaceIdentity, params.baseWorkspaceHostIds)
+  ) {
+    // 显式 remoteSessionId 优先：即使路径身份属于 base host，明确指定的远程会话仍是远程目标。
+    if (!params.preferredRemoteSessionId?.trim()) return false;
+  }
   if (params.workspaceIdentity?.trim() || params.preferredRemoteSessionId?.trim()) {
     return true;
   }
@@ -114,7 +133,7 @@ export function resolveWorkspaceServiceIsRemoteTarget(params: {
     // 这里用当前 tab 的远程元数据兜住这类 path-only 调用，避免远程目标误回落到本机 host。
     if (
       params.activeTab?.workspacePath === params.workspacePath &&
-      hasRemoteWorkspaceMetadata(params.activeTab)
+      hasRemoteWorkspaceMetadata(params.activeTab, params.baseWorkspaceHostIds)
     ) {
       return true;
     }
@@ -123,7 +142,10 @@ export function resolveWorkspaceServiceIsRemoteTarget(params: {
   const matchingTabs = (params.workspaceTabs ?? []).filter(
     (tab) => tab.workspacePath === params.workspacePath,
   );
-  return matchingTabs.length === 1 && hasRemoteWorkspaceMetadata(matchingTabs[0]);
+  return (
+    matchingTabs.length === 1 &&
+    hasRemoteWorkspaceMetadata(matchingTabs[0], params.baseWorkspaceHostIds)
+  );
 }
 
 export function useBaseWorkspaceServices(): IServiceAccessor {
@@ -169,6 +191,9 @@ export function useWorkspaceServicesResolution(
     workspaceIdentity,
     remoteTarget,
   );
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const inferredRemoteTarget = useTabStore((state) =>
     resolveWorkspaceServiceIsRemoteTarget({
       workspacePath,
@@ -183,6 +208,7 @@ export function useWorkspaceServicesResolution(
         return activeTab && isWorkspaceTab(activeTab) ? activeTab : null;
       })(),
       workspaceTabs: state.tabs.filter(isWorkspaceTab),
+      baseWorkspaceHostIds,
     }),
   );
   const isRemoteTarget = options?.forceUnscoped ? false : inferredRemoteTarget;

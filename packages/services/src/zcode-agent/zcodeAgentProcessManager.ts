@@ -123,6 +123,17 @@ export interface ZCodeAgentProcessManagerOptions {
     workspaceKey: string;
     signal?: AbortSignal;
   }) => Promise<void> | void;
+  /**
+   * workspace target 归一钩子（2026-11-23 workspace 归属修复）：standalone server
+   * 装配注入，把「无 identity 的路径形态」与「旧 serverId 的 remote:server 形态」
+   * 归一为当前 server identity，保证进程绑定/进程池按唯一 key 分配——否则同一目录
+   * 会因 key 形态分裂拉起第二个 runtime，CLI 侧归属校验报 not owned。desktop /
+   * desktop-attached-remote 装配不注入，保持原有隔离语义。
+   */
+  normalizeWorkspaceTarget?: (target: { workspacePath: string; workspaceIdentity?: string }) => {
+    workspacePath: string;
+    workspaceIdentity?: string;
+  };
 }
 
 interface ManagedZCodeAgentProcess {
@@ -579,6 +590,7 @@ export class ZCodeAgentProcessManager {
   private readonly processLifecycleReporter: RuntimeProcessLifecycleReporter | undefined;
   private readonly resolveSpawnEnv: ZCodeAgentProcessManagerOptions["resolveSpawnEnv"];
   private readonly waitForSpawnAdmission: ZCodeAgentProcessManagerOptions["waitForSpawnAdmission"];
+  private readonly normalizeWorkspaceTarget: ZCodeAgentProcessManagerOptions["normalizeWorkspaceTarget"];
   private readonly spawnFallbackCwd: string | undefined;
   private readonly lane: string | undefined;
   private readonly idleTimeoutMs: number | undefined;
@@ -603,20 +615,31 @@ export class ZCodeAgentProcessManager {
     this.processLifecycleReporter = options?.processLifecycleReporter;
     this.resolveSpawnEnv = options?.resolveSpawnEnv;
     this.waitForSpawnAdmission = options?.waitForSpawnAdmission;
+    this.normalizeWorkspaceTarget = options?.normalizeWorkspaceTarget;
     this.spawnFallbackCwd = options?.spawnFallbackCwd;
     this.lane = options?.lane?.trim() || undefined;
     this.idleTimeoutMs =
       options?.idleTimeoutMs && options.idleTimeoutMs > 0 ? options.idleTimeoutMs : undefined;
   }
 
+  /** 归一后的 workspace target（未注入钩子时原样返回；见 options.normalizeWorkspaceTarget）。 */
+  private normalized<T extends RuntimeWorkspace>(params: T): RuntimeWorkspace {
+    if (!this.normalizeWorkspaceTarget) return params;
+    const normalized = this.normalizeWorkspaceTarget(params);
+    return {
+      workspacePath: normalized.workspacePath,
+      ...(normalized.workspaceIdentity ? { workspaceIdentity: normalized.workspaceIdentity } : {}),
+    };
+  }
+
   private processKey(params: RuntimeWorkspace): string {
-    return (
-      this.bindings.get(resolveWorkspaceKey(params))?.processKey ?? resolveWorkspaceKey(params)
-    );
+    const key = resolveWorkspaceKey(this.normalized(params));
+    return this.bindings.get(key)?.processKey ?? key;
   }
 
   private async bind(params: RuntimeWorkspace): Promise<RuntimeBinding> {
-    const key = resolveWorkspaceKey(params);
+    const normalized = this.normalized(params);
+    const key = resolveWorkspaceKey(normalized);
     const existing = this.bindings.get(key);
     if (existing) {
       const closing = this.recoverRetiredProcess(existing.processKey);
@@ -629,16 +652,18 @@ export class ZCodeAgentProcessManager {
     const pending = this.bindingFlights.get(key);
     if (pending) return pending;
     const flight = Promise.resolve().then(async () => {
-      const shared = await (!params.workspaceIdentity
-        ? this.useSharedTaskRuntime?.(params)
+      const shared = await (!normalized.workspaceIdentity
+        ? this.useSharedTaskRuntime?.(normalized)
         : false);
       if (this.disposed) throw new Error("ZCode agent process manager is disposed.");
       if (this.bindingFlights.get(key) !== flight)
         throw new Error("ZCode agent workspace allocation was cancelled.");
       const binding = {
         workspace: {
-          workspacePath: params.workspacePath,
-          ...(params.workspaceIdentity ? { workspaceIdentity: params.workspaceIdentity } : {}),
+          workspacePath: normalized.workspacePath,
+          ...(normalized.workspaceIdentity
+            ? { workspaceIdentity: normalized.workspaceIdentity }
+            : {}),
         },
         processKey: shared ? SHARED_TASK_RUNTIME_KEY : key,
       };
@@ -1036,7 +1061,8 @@ export class ZCodeAgentProcessManager {
       await closing;
       return this.getClient(params);
     }
-    if (this.bindings.get(resolveWorkspaceKey(params)) !== binding) return this.getClient(params);
+    if (this.bindings.get(resolveWorkspaceKey(this.normalized(params))) !== binding)
+      return this.getClient(params);
     const existing = this.processesByWorkspaceKey.get(workspaceKey);
     if (existing && !existing.child.killed && !existing.client.isDisposed) {
       this.publishAvailable(existing, binding);
@@ -1070,7 +1096,9 @@ export class ZCodeAgentProcessManager {
     }
     controllers.add(admissionAbortController);
     const startPromise = this.startClient(
-      workspaceKey === SHARED_TASK_RUNTIME_KEY ? { workspacePath: getZCodeDataRootDir() } : params,
+      workspaceKey === SHARED_TASK_RUNTIME_KEY
+        ? { workspacePath: getZCodeDataRootDir() }
+        : this.normalized(params),
       workspaceKey,
       startGeneration,
       admissionAbortController.signal,
@@ -1713,14 +1741,17 @@ export class ZCodeAgentProcessManager {
     if (!managed || managed.exited || managed.child.killed) {
       throw new Error("ZCode agent runtime identity is unavailable.");
     }
-    return { ...managed.runtimeIdentity, workspaceKey: resolveWorkspaceKey(params) };
+    return {
+      ...managed.runtimeIdentity,
+      workspaceKey: resolveWorkspaceKey(this.normalized(params)),
+    };
   }
 
   async canStart(params: {
     workspacePath: string;
     workspaceIdentity?: string;
   }): Promise<{ available: boolean; workspaceKey: string; reason?: string }> {
-    const workspaceKey = resolveWorkspaceKey(params);
+    const workspaceKey = resolveWorkspaceKey(this.normalized(params));
     try {
       const command = await this.commandResolver({
         ...params,
@@ -1747,7 +1778,7 @@ export class ZCodeAgentProcessManager {
     workspacePath: string;
     workspaceIdentity?: string;
   }): Promise<void> {
-    this.bindingFlights.delete(resolveWorkspaceKey(params));
+    this.bindingFlights.delete(resolveWorkspaceKey(this.normalized(params)));
     const workspaceKey = this.processKey(params);
     const closing = this.closing.get(workspaceKey);
     if (closing) {

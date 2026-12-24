@@ -65,6 +65,7 @@ import {
 import {
   subagentRuntimeConfigSchema,
   DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
+  ZCODE_BASE_WORKSPACE_HOST_ID_ENV,
   ZCODE_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS,
   zcodeProtocolErrorCodes,
   zcodeProtocolMethods,
@@ -93,6 +94,7 @@ import {
   zcodeUsageStatsParamsSchema,
   zcodeWorkspaceGenerateTextParamsSchema,
   getConversationMessageProjectionPolicy,
+  isBaseServerHostIdentity,
   isRemoteWorkspaceIdentity,
   parseRemoteWorkspaceIdentity,
   type AppToolSearchMode,
@@ -2911,9 +2913,16 @@ async function runPromptTurnInBackground(
 function resolveSessionToolDenylist(
   params: Pick<ZCodeSessionCreateParams, "toolDenylist">,
   workspace: ZCodeWorkspaceRef,
+  baseWorkspaceHostId?: string,
 ): readonly string[] | undefined {
   const tools = new Set(params.toolDenylist ?? []);
-  if (workspace.workspaceIdentity && isRemoteWorkspaceIdentity(workspace.workspaceIdentity)) {
+  if (
+    workspace.workspaceIdentity &&
+    isRemoteWorkspaceIdentity(workspace.workspaceIdentity) &&
+    // Web 直连独立 Server 的 identity 是持库宿主自己的本机身份键；命中 base host 时本地调度器
+    // 就在同一 server 上，不能追加远程 automation denylist。
+    !isBaseServerHostIdentity(workspace.workspaceIdentity, baseWorkspaceHostId)
+  ) {
     // Bug 原因：SSH/WSL/Docker/Server 等远程会话仍注入 automationPort，导致 Cron 工具在远端被注册；
     // 远程 workspace 没有本地调度器的可靠触发边界，所以必须在 session 初始化时统一禁用，
     // 不能只依赖 UI 或 prompt 文本约束。
@@ -3914,7 +3923,11 @@ async function createRecord(
       // 修复原因：协议侧的工具允许/拒绝列表是 session 级安全边界，必须进入 runtimeConfig，
       // 不能只依赖 prompt 文本约束，否则内置工具和动态 MCP 工具仍可能越过调用面。
       toolAllowlist: "toolAllowlist" in params ? params.toolAllowlist : undefined,
-      toolDisallowlist: resolveSessionToolDenylist(params, workspace),
+      toolDisallowlist: resolveSessionToolDenylist(
+        params,
+        workspace,
+        (context.deps.env ?? process.env)[ZCODE_BASE_WORKSPACE_HOST_ID_ENV],
+      ),
       nativeSearchEnhancementsEnabled: startupPreferences.nativeSearchEnhancementsEnabled,
       toolSearch: { mode: startupPreferences.toolSearchMode },
       totalTokensReminder: { enabled: startupPreferences.totalTokensReminderEnabled },

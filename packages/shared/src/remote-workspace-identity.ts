@@ -181,6 +181,28 @@ export function isRemoteWorkspaceIdentity(identity: string): boolean {
   return parseRemoteWorkspaceIdentity(identity) !== null;
 }
 
+/**
+ * Host 注入的 base 持库宿主 id（hostId 形态，如 remote:server:<id>）：Web 直连独立 Server
+ * 装配把自身 server identity 经 spawn env 下发给 Agent 进程，供 CLI 区分「本机 server 身份键」
+ * 与真正的远程 workspace attachment。
+ */
+export const ZCODE_BASE_WORKSPACE_HOST_ID_ENV = "ZCODE_BASE_WORKSPACE_HOST_ID";
+
+/**
+ * identity 是否属于给定 base 持库宿主（hostId 形态，remoteHostIdFromWorkspaceIdentity 的结果）。
+ * 仅用于 Web 直连独立 Server 的本地宿主豁免；baseHostId 缺省或为 "local" 时返回 false，
+ * 保持上游「remote:server 即远程」的隔离语义。
+ */
+export function isBaseServerHostIdentity(
+  workspaceIdentity: string | null | undefined,
+  baseHostId: string | null | undefined,
+): boolean {
+  const identity = workspaceIdentity?.trim();
+  const hostId = baseHostId?.trim();
+  if (!identity || !hostId || hostId === "local") return false;
+  return remoteHostIdFromWorkspaceIdentity(identity) === hostId;
+}
+
 /** 虚拟项目的 host 身份；只在统一 identity 模块裁剪路径，业务层不得自行拆 authority。 */
 export function remoteHostIdFromWorkspaceIdentity(identity: string): string | null {
   const parsed = parseRemoteWorkspaceIdentity(identity);

@@ -5,7 +5,16 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { UniqueIdentifier } from "@dnd-kit/core";
 import { isCronTask, isOffPeakTask } from "@zcode/shared";
-import { ArrowUpToLine, Clock, GitBranch, ListTree, LoaderCircle, Moon, X } from "lucide-react";
+import {
+  ArrowUpToLine,
+  BotIcon,
+  Clock,
+  GitBranch,
+  ListTree,
+  LoaderCircle,
+  Moon,
+  X,
+} from "lucide-react";
 import { formatWorktreeLabel } from "@/managed-worktrees/index.js";
 import { cn } from "@/components/lib/utils.js";
 import { Badge } from "@/components/ui/badge.js";
@@ -39,6 +48,10 @@ import {
 import { TaskWorkflowRunLines } from "@/components/workflow-run-line/TaskWorkflowRunLines.js";
 import { useTaskInteractionAutoResolutionSnooze } from "@/hooks/useTaskInteractionAutoResolutionSnooze.js";
 import { useOptionalTabStore } from "@/store/TabStoreProvider.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import { isWorkspaceReadOnly } from "@/store/tabStore.js";
 import { TaskTitleOverflowText } from "@/components/TaskTitleOverflowText.js";
 
@@ -85,6 +98,9 @@ function GroupedTaskRowComponent({
 }) {
   const { intl } = useZCodeIntl();
   const presentation = useContext(ProjectTaskListContext);
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const workspaceActionsDisabled = useOptionalTabStore((state) =>
     isWorkspaceReadOnly(state, task.workspacePath, task.workspaceIdentity),
   );
@@ -105,8 +121,12 @@ function GroupedTaskRowComponent({
   const hasPendingInteraction = Boolean(task.pendingInteraction) || taskAttention !== null;
   // Bugfix：远端 session 未就绪时打开文件树必然会被 resolver 拒绝，因此不要暴露
   // 无效 action；本地 task 不需要 remoteSessionId，仍保持入口可用。
+  // Web 直连独立 Server 的 identity 是持库宿主自己的本机身份键，命中 base host 时等同本地 task。
   const canOpenFileTree =
-    Boolean(onOpenFileTree) && (!task.workspaceIdentity?.trim() || Boolean(remoteSessionId));
+    Boolean(onOpenFileTree) &&
+    (!task.workspaceIdentity?.trim() ||
+      Boolean(remoteSessionId) ||
+      isBaseWorkspaceHostIdentity(task.workspaceIdentity, baseWorkspaceHostIds));
   const taskAttentionLabel = taskAttention
     ? intl.formatMessage({
         id: taskAttention.kind === "userInput" ? "taskList.userInputTag" : "taskList.permissionTag",
@@ -132,6 +152,14 @@ function GroupedTaskRowComponent({
   const isTaskOffPeak = isOffPeakTask(task);
   // worktree 标识只读任务的 worktree 根目录（tasks-index worktree_root，docs/git/worktree.md §3.7）。
   const worktreeLabel = formatWorktreeLabel(intl, task.worktreeRoot);
+  // harness 身份标记与 cron/off-peak 同类（ZCodeTaskMeta.harness）；名称缺省回退 id。
+  const taskHarness = task.harness;
+  const taskHarnessLabel = taskHarness
+    ? intl.formatMessage(
+        { id: "taskList.harnessTaskLabel" },
+        { name: taskHarness.name ?? taskHarness.id },
+      )
+    : null;
   const statusDotClassName =
     leadingIndicator === "error"
       ? "bg-destructive"
@@ -221,6 +249,14 @@ function GroupedTaskRowComponent({
               <Moon
                 data-off-peak-task-icon="true"
                 aria-label={intl.formatMessage({ id: "taskList.offPeakTaskLabel" })}
+                className="size-3.5 shrink-0"
+              />
+            ) : null}
+            {!hasPendingInteraction && taskHarness && taskHarnessLabel ? (
+              // 与 cron/off-peak 身份图标同款属性面：LucideProps 无 title，hover 语义由 aria-label 承担。
+              <BotIcon
+                data-harness-task-icon="true"
+                aria-label={taskHarnessLabel}
                 className="size-3.5 shrink-0"
               />
             ) : null}
@@ -439,6 +475,13 @@ function GroupedTaskRowComponent({
                 <Moon
                   data-off-peak-task-icon="true"
                   aria-label={intl.formatMessage({ id: "taskList.offPeakTaskLabel" })}
+                  className="size-3.5 shrink-0"
+                />
+              ) : null}
+              {!hasPendingInteraction && taskHarness && taskHarnessLabel ? (
+                <BotIcon
+                  data-harness-task-icon="true"
+                  aria-label={taskHarnessLabel}
                   className="size-3.5 shrink-0"
                 />
               ) : null}

@@ -52,6 +52,10 @@ import {
 } from "@/workspace-file-tree/model.js";
 import { getPathLeaf } from "@/lib/path.js";
 import { logger } from "@/logger.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import { WORKSPACE_FILE_TREE_VIRTUAL_ROW_HEIGHT_PX } from "@/workspace-file-tree/constants.js";
 import { getFileManagerLabel } from "@/workspace-file-tree/helpers.js";
 import { useInstalledFileTreeEditors } from "@/workspace-file-tree/useInstalledFileTreeEditors.js";
@@ -116,7 +120,16 @@ export function WorkspaceFileTree({
     enableWorkspaceFeatures: !temporaryExternalDirectory,
   });
   const { installedEditors } = useInstalledFileTreeEditors();
-  const isRemoteWorkspaceFileTree = Boolean(workspaceRemoteSessionId || workspaceIdentity);
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
+  // Web 直连独立 Server 的 identity 是持库宿主自己的本机身份键；命中 base host 时仍按本机文件树处理，
+  // 否则本机编辑器列表与文件管理器入口会被全部关闭。
+  const isRemoteWorkspaceFileTree = Boolean(
+    workspaceRemoteSessionId ||
+      (workspaceIdentity &&
+        !isBaseWorkspaceHostIdentity(workspaceIdentity, baseWorkspaceHostIds)),
+  );
   const { remoteTarget } = useWorkspaceOpenInEditorTarget({
     workspacePath,
     workspaceIdentity,

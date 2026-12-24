@@ -3,6 +3,7 @@ import { RemoteTaskDeviceLabel } from "@/remote-connection/RemoteTaskDeviceLabel
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
+  BotIcon,
   Clock,
   CloudUpload,
   GitBranch,
@@ -55,6 +56,10 @@ import {
   setActiveWorkbenchSessionDragPayload,
 } from "@/v4/workbenchDragDrop.js";
 import { useOptionalTabStore } from "@/store/TabStoreProvider.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import { isWorkspaceReadOnly } from "@/store/tabStore.js";
 import { TaskTitleOverflowText } from "@/components/TaskTitleOverflowText.js";
 import { createTaskWorkbenchDragPreview } from "@/lib/taskWorkbenchDragPreview.js";
@@ -117,6 +122,14 @@ function areTaskListItemTaskFieldsEqual(left: ZCodeTaskMeta, right: ZCodeTaskMet
     return true;
   }
 
+  // harness 身份按 id 与 name 逐字段比（都是渲染身份图标与 aria 标签的全部输入）。
+  const harnessEqual =
+    (left.harness === undefined && right.harness === undefined) ||
+    (left.harness !== undefined &&
+      right.harness !== undefined &&
+      left.harness.id === right.harness.id &&
+      left.harness.name === right.harness.name);
+
   return (
     left.taskId === right.taskId &&
     left.workspacePath === right.workspacePath &&
@@ -127,6 +140,7 @@ function areTaskListItemTaskFieldsEqual(left: ZCodeTaskMeta, right: ZCodeTaskMet
     left.updatedAt === right.updatedAt &&
     left.unreadAt === right.unreadAt &&
     getTaskAutomationIdentity(left) === getTaskAutomationIdentity(right) &&
+    harnessEqual &&
     left.status === right.status &&
     resolveTaskSourceLabel(left) === resolveTaskSourceLabel(right) &&
     areJsonFieldsEqual(left.pendingInteraction, right.pendingInteraction) &&
@@ -202,6 +216,9 @@ export const MemoTaskItem = memo(function TaskListItem({
   const workspaceActionsDisabled = useOptionalTabStore(
     (state) =>
       actionsDisabled || isWorkspaceReadOnly(state, task.workspacePath, task.workspaceIdentity),
+  );
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
   );
   const workspaceActionsDisabledReason = workspaceActionsDisabled
     ? (actionsDisabledReason ??
@@ -423,6 +440,23 @@ export const MemoTaskItem = memo(function TaskListItem({
   const isTaskOffPeak = isOffPeakTask(task);
   // worktree 标识只读任务的 worktree 根目录（tasks-index worktree_root，docs/git/worktree.md §3.7）。
   const worktreeLabel = formatWorktreeLabel(intl, task.worktreeRoot);
+  // harness 身份标记与 cron/off-peak 同类（ZCodeTaskMeta.harness）；名称缺省回退 id。
+  const taskHarness = task.harness;
+  const taskHarnessLabel = taskHarness
+    ? intl.formatMessage(
+        { id: "taskList.harnessTaskLabel" },
+        { name: taskHarness.name ?? taskHarness.id },
+      )
+    : null;
+  const harnessIcon =
+    taskHarness && taskHarnessLabel ? (
+      // 与 cron/off-peak 身份图标同款属性面：LucideProps 无 title，hover 语义由 aria-label 承担。
+      <BotIcon
+        data-harness-task-icon="true"
+        aria-label={taskHarnessLabel}
+        className="size-3.5 shrink-0"
+      />
+    ) : null;
   const worktreeIcon = worktreeLabel ? (
     <GitBranch
       data-testid={TID_TASK_ROW_WORKTREE_ICON}
@@ -441,7 +475,12 @@ export const MemoTaskItem = memo(function TaskListItem({
     !hoverEnabled || shouldSuppressWorkspaceTaskMetadata || isHoverNone;
   const taskTimeLabel = formatTaskRelativeTime(task.updatedAt, intl);
   const taskChangeSummary = getTaskChangeSummary(task);
-  const isRemoteTask = Boolean(task.workspaceIdentity?.trim());
+  // Web 直连独立 Server 的 identity 是持库宿主自己的本机身份键；命中 base host 时是本地 task，
+  // 不应显示远端归档图标。
+  const isRemoteTask = Boolean(
+    task.workspaceIdentity?.trim() &&
+      !isBaseWorkspaceHostIdentity(task.workspaceIdentity, baseWorkspaceHostIds),
+  );
   const remoteConnectionUnavailable = shouldShowRemoteConnectionOverlay({
     workspaceIdentity: task.workspaceIdentity,
     connectionOverlay,
@@ -775,6 +814,7 @@ export const MemoTaskItem = memo(function TaskListItem({
                       className="size-3.5 shrink-0"
                     />
                   ) : null}
+                  {harnessIcon}
                   {worktreeIcon}
                   <span className="mr-1">{taskTimeLabel}</span>
                 </span>
@@ -869,6 +909,7 @@ export const MemoTaskItem = memo(function TaskListItem({
                     className="size-3.5 shrink-0"
                   />
                 ) : null}
+                {harnessIcon}
                 {worktreeIcon}
                 {taskTimeLabel}
               </span>

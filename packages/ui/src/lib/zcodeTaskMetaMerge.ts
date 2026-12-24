@@ -42,6 +42,8 @@ export function mergeTaskWithOptimisticMeta(
     changeSummary: preferredTask.changeSummary ?? fallbackTask.changeSummary,
     model: preferredTask.model ?? fallbackTask.model,
     provider: preferredTask.provider ?? fallbackTask.provider,
+    // harness 身份与 model/provider 同风格：任一侧带标记即保留，避免乐观层把持久身份冲掉。
+    harness: preferredTask.harness ?? fallbackTask.harness,
     title: resolveMergedTaskTitle(preferredTask, fallbackTask),
     titleOverridden:
       preferredTask.titleOverridden === true || fallbackTask.titleOverridden === true

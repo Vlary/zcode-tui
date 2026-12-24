@@ -14,6 +14,11 @@ export interface TaskSidePaneMemoryState {
   sidePaneFullViewByOwner: Record<string, SidePaneFullViewState>;
   /** 工具调用的自动打开已消费记录；不随消息行卸载清空。 */
   pluginUiAutoOpenKeys: ReadonlySet<string>;
+  /**
+   * Agent 浏览器面板「自动展开」已消费的会话（面板常开修复，2026-11-23）：同一 workspace
+   * 内每个会话至多自动展开一次，用户手动收起后同会话不再自动弹开。
+   */
+  webBrowserControlAutoRevealKeys: ReadonlySet<string>;
   activeGitSourceId: GitChangeSourceId;
   browserUrls: Record<string, string>;
   /** @deprecated 旧版单浏览器 tab 的 URL，保留用于读取历史内存状态。 */
@@ -26,6 +31,7 @@ const DEFAULT_TASK_SIDE_PANE_MEMORY_STATE: TaskSidePaneMemoryState = {
   sidePaneCollapsedByOwner: {},
   sidePaneFullViewByOwner: {},
   pluginUiAutoOpenKeys: new Set(),
+  webBrowserControlAutoRevealKeys: new Set(),
   activeGitSourceId: "unstaged",
   browserUrls: {},
   browserUrl: null,
@@ -208,6 +214,28 @@ export function claimPluginUiSidePaneAutoOpen(
   // 与侧栏偏好共用同一内存 owner；同步消费也保证同一调用的多个锚点只触发一次。
   saveTaskSidePaneMemoryState(workspaceKey, {
     pluginUiAutoOpenKeys: new Set([...state.pluginUiAutoOpenKeys, requestKey]),
+  });
+  return true;
+}
+
+/**
+ * 会话内至多一次的 Agent 浏览器面板自动展开（面板常开修复，2026-11-23）。
+ *
+ * 根因：自动 reveal 没有去重，边沿记忆又随面板激活态重置，用户点头部按钮收起后
+ * server 活动窗口内的旧活动被再次当成新边沿，「收起即弹回」。与
+ * claimPluginUiSidePaneAutoOpen 同范式、同一内存 owner：同步消费，保证同一会话的多个
+ * 触发源只放行一次；记录按 workspace 身份存放，条目被 LRU 淘汰或页面刷新后重置
+ * （届时只有 agent 再次真实使用浏览器产生的新边沿才会再评估）。
+ */
+export function claimWebBrowserControlAutoReveal(
+  workspaceKey: string | null,
+  sessionId: string,
+): boolean {
+  if (!workspaceKey || !sessionId) return false;
+  const state = readTaskSidePaneMemoryState(workspaceKey);
+  if (state.webBrowserControlAutoRevealKeys.has(sessionId)) return false;
+  saveTaskSidePaneMemoryState(workspaceKey, {
+    webBrowserControlAutoRevealKeys: new Set([...state.webBrowserControlAutoRevealKeys, sessionId]),
   });
   return true;
 }

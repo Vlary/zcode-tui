@@ -82,13 +82,24 @@ export function compareProjectTaskRows(
     )
   );
 }
+const NO_HOSTS: readonly string[] = [];
+/**
+ * 任务主机是否算「本机」：字面 local，或 base 连接直连的持库宿主。Web 直连独立 Server 的任务
+ * 带的是 server 自己的身份键 remote:server:<id>（由 Web 入口经 /api/server-info 注册进
+ * baseWorkspaceHostIds），不是 "local"；无项目任务区与未读可见性都靠这条判据。桌面端不注册
+ * base host，仍只认 "local"；已知远程主机的任务另由调用方排除。
+ */
+export function isLocalTaskHost(hostId: string, baseHostIds: readonly string[]): boolean {
+  return hostId === "local" || baseHostIds.includes(hostId);
+}
 /** 只从 Host 已提交的行派生显示；相同 cwd 不代表相同项目。 */
 export function selectProjectRows(
   tree: ProjectTree,
   selection: ProjectRowSelection,
+  baseHostIds: readonly string[] = NO_HOSTS,
 ): ProjectTask[] {
   if (selection.kind === "unread")
-    return selectUnreadProjectRows(tree).sort((left, right) =>
+    return selectUnreadProjectRows(tree, baseHostIds).sort((left, right) =>
       compareProjectTaskRows(left, right, selection.kind),
     );
   return tree.tasks
@@ -175,9 +186,10 @@ export function mergeBaselineForHosts(
 export function countUnreadTasksSinceBaseline(
   tree: ProjectTree,
   baseline: UnreadAtBaseline,
+  baseHostIds: readonly string[] = NO_HOSTS,
 ): number {
   let count = 0;
-  for (const task of selectUnreadProjectRows(tree)) {
+  for (const task of selectUnreadProjectRows(tree, baseHostIds)) {
     if (task.unreadAt == null) continue;
     const hostBaseline = baseline.get(task.hostId);
     // host 尚无基线 = 它还没成功读取过：整 host 不计。它的历史未读会在下一次
@@ -199,7 +211,7 @@ function unreadTaskKey(task: ProjectTask): string {
 }
 
 /** 筛选与角标共用同一集合，避免未读列表显示无法对应角标的历史孤儿任务。 */
-function selectUnreadProjectRows(tree: ProjectTree): ProjectTask[] {
+function selectUnreadProjectRows(tree: ProjectTree, baseHostIds: readonly string[]): ProjectTask[] {
   // 只统计侧边栏实际渲染的项目（非软删）：孤儿任务（项目不存在）与已删项目的
   // 未读在界面上没有蓝点落点，计入只会产生「有角标没蓝点」的幽灵提醒。
   const renderedProjectKeys = new Set(
@@ -214,11 +226,11 @@ function selectUnreadProjectRows(tree: ProjectTree): ProjectTask[] {
       continue;
     }
 
-    // 可见性对齐渲染分区：置顶区跨项目渲染；本地无项目任务区只渲染
-    // host=local 的 null-project 任务；其余任务必须归属渲染项目。
+    // 可见性对齐渲染分区：置顶区跨项目渲染；无项目任务区只渲染本机
+    // （字面 local 或 base host）的 null-project 任务；其余任务必须归属渲染项目。
     const visible =
       task.pinned ||
-      (task.projectId == null && task.hostId === "local") ||
+      (task.projectId == null && isLocalTaskHost(task.hostId, baseHostIds)) ||
       renderedProjectKeys.has(`${task.hostId}::${task.projectId}`);
     if (!visible) {
       continue;
@@ -360,6 +372,8 @@ export function formatProjectError(
   if (code === "remote-project.host-removed") return formatMessage({ id: "project.hostRemoved" });
   if (code === "project.connection-unavailable")
     return formatMessage({ id: "project.connectionUnavailable" });
+  if (code === "project.remote-single-root-required")
+    return formatMessage({ id: "project.remoteSingleRootRequired" });
   if (code === "project.undo-unavailable") return formatMessage({ id: "project.undoUnavailable" });
   if (code === "project.data-session-running")
     return formatMessage({ id: "project.dataSessionRunning" });

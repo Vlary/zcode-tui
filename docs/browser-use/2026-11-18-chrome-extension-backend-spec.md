@@ -26,37 +26,37 @@ model
 
 ## 2. 固定边界
 
-| 问题                      | 结论                                                                                                                    | 原因                                                              |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 页面语义在哪实现          | Desktop main，复用内置浏览器 executor                                                                                   | 快照、locator、可信输入、截图归一化只有一份实现；扩展很少需要发版 |
-| 扩展职责                  | tab 生命周期 + `chrome.debugger` CDP 透传 + 事件回推                                                                    | MV3 service worker 随时被回收，不能持有业务状态                   |
-| 传输                      | 127.0.0.1 WebSocket；扩展是 client，Desktop main 是 server                                                              | Main 天然单例；不需要额外常驻进程和 native host 安装              |
-| 端口                      | 依次尝试 47821–47824；扩展同时连接全部可达实例                                                                          | 正式版、开发版可以并存；不与其他本机工具的常用端口冲突            |
-| backend 身份              | `extension:<扩展安装实例 ID>`；同一实例重连时 generation +1                                                             | 一个 Chrome 用户资料一个 backend；旧代次对象不能漂移到新连接      |
+| 问题                      | 结论                                                                                                                               | 原因                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 页面语义在哪实现          | Desktop main，复用内置浏览器 executor                                                                                              | 快照、locator、可信输入、截图归一化只有一份实现；扩展很少需要发版 |
+| 扩展职责                  | tab 生命周期 + `chrome.debugger` CDP 透传 + 事件回推                                                                               | MV3 service worker 随时被回收，不能持有业务状态                   |
+| 传输                      | 127.0.0.1 WebSocket；扩展是 client，Desktop main 是 server                                                                         | Main 天然单例；不需要额外常驻进程和 native host 安装              |
+| 端口                      | 依次尝试 47821–47824；扩展同时连接全部可达实例                                                                                     | 正式版、开发版可以并存；不与其他本机工具的常用端口冲突            |
+| backend 身份              | `extension:<扩展安装实例 ID>`；同一实例重连时 generation +1                                                                        | 一个 Chrome 用户资料一个 backend；旧代次对象不能漂移到新连接      |
 | 默认选择                  | 由设置「默认浏览器」决定（内置浏览器 / Google Chrome / Microsoft Edge，默认内置浏览器，见 §5.1）；对话里明确指定的浏览器优先于设置 | 用户决定 AI 是否默认操作其个人浏览器                              |
-| Agent tab 放在哪          | 每个 ZCode 实例一个专用 Chrome 窗口（`focused:false`），tab 放进「ZCode」分组                                           | 不改变用户自己窗口的活动标签页；专用窗口里的活动 tab 不被后台节流 |
-| 用户已打开的 tab          | 只能 `user.openTabs()` → `user.claimTab()` 显式认领                                                                     | 不读取、不控制用户没有指向的页面                                  |
-| 回合结束                  | 解除该会话全部 tab 的调试；tab 与会话归属保留，下一条命令自动重新 attach                                                | Chrome 的调试提示栏只在 ZCode 实际操作时出现                      |
-| `tabs.finalize({ keep })` | 与 IAB 同语义：只标记 `deliverable`/`handoff` 并解除调试，遗漏的 tab 不关闭；未知 id 报错                               | 三类 backend 合同一致                                             |
-| `tab.close()`             | ZCode 打开的 tab 关闭；认领的用户 tab 只交还（解除调试、移出分组）不关闭                                                | 不销毁用户自己的页面                                              |
-| `closeSession`            | 解除调试并忘记会话；`closeTabs: true` 时关闭 ZCode 打开的 tab                                                           | 与 IAB 的 dwf 子会话语义一致                                      |
-| 用户点调试提示栏「取消」  | 该 tab 标记为用户已停止；后续命令失败并提示先征求用户同意，不静默重连                                                   | 尊重用户的明确中断                                                |
-| 断线                      | descriptor 立即下线；会话与 tab 归属保留到同一实例重连                                                                  | 扩展 service worker 重启不应让模型手里的 tab 全部失效             |
-| 安装                      | v1 未上架商店：扩展随 App 打包，设置页同步到数据目录并引导开发者模式下加载该目录（步骤见 §8）                           | 商店上架需要独立审核流程                                          |
-| E2E                       | `ZCODE_E2E_RUN_ID` 存在时不监听扩展端口                                                                                 | 开发机 Chrome 装了扩展会改变测试的 browser discovery              |
+| Agent tab 放在哪          | 每个 ZCode 实例一个专用 Chrome 窗口（`focused:false`），tab 放进「ZCode」分组                                                      | 不改变用户自己窗口的活动标签页；专用窗口里的活动 tab 不被后台节流 |
+| 用户已打开的 tab          | 只能 `user.openTabs()` → `user.claimTab()` 显式认领                                                                                | 不读取、不控制用户没有指向的页面                                  |
+| 回合结束                  | 解除该会话全部 tab 的调试；tab 与会话归属保留，下一条命令自动重新 attach                                                           | Chrome 的调试提示栏只在 ZCode 实际操作时出现                      |
+| `tabs.finalize({ keep })` | 与 IAB 同语义：只标记 `deliverable`/`handoff` 并解除调试，遗漏的 tab 不关闭；未知 id 报错                                          | 三类 backend 合同一致                                             |
+| `tab.close()`             | ZCode 打开的 tab 关闭；认领的用户 tab 只交还（解除调试、移出分组）不关闭                                                           | 不销毁用户自己的页面                                              |
+| `closeSession`            | 解除调试并忘记会话；`closeTabs: true` 时关闭 ZCode 打开的 tab                                                                      | 与 IAB 的 dwf 子会话语义一致                                      |
+| 用户点调试提示栏「取消」  | 该 tab 标记为用户已停止；后续命令失败并提示先征求用户同意，不静默重连                                                              | 尊重用户的明确中断                                                |
+| 断线                      | descriptor 立即下线；会话与 tab 归属保留到同一实例重连                                                                             | 扩展 service worker 重启不应让模型手里的 tab 全部失效             |
+| 安装                      | v1 未上架商店：扩展随 App 打包，设置页同步到数据目录并引导开发者模式下加载该目录（步骤见 §8）                                      | 商店上架需要独立审核流程                                          |
+| E2E                       | `ZCODE_E2E_RUN_ID` 存在时不监听扩展端口                                                                                            | 开发机 Chrome 装了扩展会改变测试的 browser discovery              |
 
 ## 3. 组件与文件
 
-| 组件       | 位置                                                          | 职责                                                                                                               |
-| ---------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 组件       | 位置                                                          | 职责                                                                                                                              |
+| ---------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | 扩展       | `packages/desktop/resources/chrome-extension/`                | MV3；`debugger`/`tabs`/`tabGroups`/`storage`/`alarms` 权限；固定 `key`，扩展 ID `ofnaepbiekfnncjlhlplgnoiogkcjhpg`；图标规则见 §8 |
-| 线协议     | `main/browserView/chromeExtension/chromeExtensionProtocol.ts` | 消息 schema（入站全部 zod 校验）、端口、路径、扩展 ID 白名单                                                       |
-| 连接       | `chromeExtensionConnection.ts`                                | 请求/响应关联、超时、取消、心跳、断线收口                                                                          |
-| Server     | `chromeExtensionBridgeServer.ts`                              | 监听、Host/Origin 校验、hello 握手                                                                                 |
-| Tab 适配   | `chromeExtensionTabView.ts`                                   | 把扩展 tab 适配成 `ControlledView`（URL/标题缓存、导航等待、弹窗跟踪）                                             |
-| Backend    | `chromeExtensionBrowserBackend.ts`                            | descriptor、会话/tab 归属、生命周期命令、页面命令串行化                                                            |
-| 设置页 IPC | `chromeExtensionIpc.ts`                                       | 状态查询与推送、扩展目录同步与打开                                                                                 |
-| Host 路由  | `host/browserControlMainBridge.ts`                            | `list()` 合并 IAB 与扩展快照；`execute()` 按 browserId 转发                                                        |
+| 线协议     | `main/browserView/chromeExtension/chromeExtensionProtocol.ts` | 消息 schema（入站全部 zod 校验）、端口、路径、扩展 ID 白名单                                                                      |
+| 连接       | `chromeExtensionConnection.ts`                                | 请求/响应关联、超时、取消、心跳、断线收口                                                                                         |
+| Server     | `chromeExtensionBridgeServer.ts`                              | 监听、Host/Origin 校验、hello 握手                                                                                                |
+| Tab 适配   | `chromeExtensionTabView.ts`                                   | 把扩展 tab 适配成 `ControlledView`（URL/标题缓存、导航等待、弹窗跟踪）                                                            |
+| Backend    | `chromeExtensionBrowserBackend.ts`                            | descriptor、会话/tab 归属、生命周期命令、页面命令串行化                                                                           |
+| 设置页 IPC | `chromeExtensionIpc.ts`                                       | 状态查询与推送、扩展目录同步与打开                                                                                                |
+| Host 路由  | `host/browserControlMainBridge.ts`                            | `list()` 合并 IAB 与扩展快照；`execute()` 按 browserId 转发                                                                       |
 
 ## 4. 线协议
 
@@ -224,13 +224,13 @@ goto/back/forward/reload、DOM snapshot、Playwright locator/wait/evaluate、ref
      中、英、日、韩、俄界面下逐一核对，按钮名照抄浏览器当前文案）：
      - Chrome：打开 `chrome://extensions`，打开页面右上角的「开发者模式」，再点左上角出现的「加载未打包的扩展程序」，选择下面的文件夹。
      - Edge：打开 `edge://extensions`，打开左侧栏底部的「开发人员模式」，再点页面上方「开发人员选项」里的「加载解压缩的扩展」，选择下面的文件夹。
-     步骤里的扩展页地址（`chrome://extensions` / `edge://extensions`）可以点击：
+       步骤里的扩展页地址（`chrome://extensions` / `edge://extensions`）可以点击：
      - macOS：Main 用 `open -a "<浏览器全名>" <地址>` 在该浏览器里直接打开扩展页。
      - Windows、Linux，或 macOS 打开失败：Main 把地址写入剪贴板，界面提示「已复制，粘贴到浏览器打开」。
-     原因（2026-11-24 实测 + Chromium 源码 `chrome/browser/ui/startup/url_util.cc` 的 `ValidateLaunchUrlWebUnsafe`）：
-     浏览器只接受命令行传入的 http/https/file/about:blank，`chrome://`、`edge://` 内部页会被丢掉、改开新标签页，
-     这条检查不分平台；macOS 的 `open -a` 走系统 URL 事件，不经过这条检查。Windows、Linux 只能走命令行，所以改为复制。
-     「已安装」以「已连接」判断，不读取浏览器的用户资料文件；装了扩展但浏览器没开时同样显示未检测到。
+       原因（2026-11-24 实测 + Chromium 源码 `chrome/browser/ui/startup/url_util.cc` 的 `ValidateLaunchUrlWebUnsafe`）：
+       浏览器只接受命令行传入的 http/https/file/about:blank，`chrome://`、`edge://` 内部页会被丢掉、改开新标签页，
+       这条检查不分平台；macOS 的 `open -a` 走系统 URL 事件，不经过这条检查。Windows、Linux 只能走命令行，所以改为复制。
+       「已安装」以「已连接」判断，不读取浏览器的用户资料文件；装了扩展但浏览器没开时同样显示未检测到。
    - 本机端口全部被占用（`listening=false`）：提示关闭多余的 ZCode 实例后重启。
 
 - 「打开扩展文件夹」：把随包扩展同步到 `<ZCode 数据目录>/v2/browser-extension` 后在文件管理器中打开。Chrome 与 Edge 用同一个目录，所以目录名不带浏览器名（随包目录仍是 `resources/chrome-extension`）。

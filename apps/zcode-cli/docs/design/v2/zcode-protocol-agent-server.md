@@ -52,6 +52,16 @@ console.* / dependency logs    -> stderr -> Host log collector
 该边界同时适用于桌面本地与 SSH/WSL/Docker 远程 agent；它不改变 protocol
 message、desktop continuous 或 web remote replayable 的交付语义。
 
+## 凭据与 standalone 模式
+
+默认情况下，`app-server` 不直接读取本机共享凭据库：账户配置由宿主经 `provider/updateAccountConfig`
+推送，运行时的账户 provider 凭据通过宿主反向 RPC 获取。
+
+开启 `--standalone` 后（仅对 `app-server` 生效，在 `agent-server` 上忽略），进程内改为走
+`startProcessProviderRegistryRuntime(env, { standalone })`（与 TUI / headless 同一路径），自行读取共享登录凭据并维护账户 provider，同时将进程内 `providerRuntimeHeadersPort` 接给 `createZCodeApp`，覆盖调用方填入的宿主反向 RPC 端口。该模式主要服务于没有宿主推送账户配置的 stdio 宿主（如 `zcode acp`）。
+
+已知限制：`--standalone` 模式下 `interaction/requestCredentialCipher` 仍走宿主通道；stdio 的 ACP 桥不应答该请求，因此需要 OAuth 凭据存储的 MCP server 会收到 `CREDENTIAL_SECURE_STORAGE_UNAVAILABLE`。
+
 ## 协议进程生命周期
 
 CLI 入口在第一次异步初始化前接管 stdin/stdout 和信号，拥有唯一 shutdown deadline。

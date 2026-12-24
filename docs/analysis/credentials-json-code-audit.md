@@ -390,13 +390,13 @@ Web `BrowserOAuthCredentialRepo` 将同名 ZAI 字段放在 **localStorage**，�
 
 字段常量及 CLI 写入入口见 [shared-credentials.ts:11](../../apps/zcode-cli/packages/adapters/src/auth/shared-credentials.ts#L11)、[shared-credentials.ts:215](../../apps/zcode-cli/packages/adapters/src/auth/shared-credentials.ts#L215)。下表描述的是**解密后的值**。
 
-| 完整 key                  | 值结构/语义                                                                                                      | 基线 CLI 行为                          | 状态                                          |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------- | --------------------------------------------- |
-| `oauth:active_provider`   | provider 字符串；CLI ZAI 登录写 `zai`。是身份选择标记，不是 token                                                | 登录覆盖；logout 仅在值为 `zai` 时删除 | 当前主链路                                    |
-| `oauth:zai:access_token`  | 桌面保存 `/api/auth/z/login` 返回的 MaaS 业务 JWT；基线 CLI 保存 `ready.data.zai.access_token` 原始 OAuth token     | ZAI 登录覆盖；logout 删除              | 旧版写入语义分裂，已修复，见下文 CLI-1         |
-| `zcodejwttoken`           | 后端 ready 响应 `data.token`，ZCode 应用身份 JWT；ZAI/BigModel 共用同名 key                                      | ZAI 登录覆盖；logout 无条件删除        | 当前主链路                                    |
-| `oauth:zai:user_info`     | `JSON.stringify(user)`；CLI user 为 `{user_id: string, avatar?: string, email?: string, name?: string}`          | ZAI 登录覆盖；logout 删除              | 当前主链路，非 token                          |
-| `oauth:zai:refresh_token` | 历史/其他 writer 可留下的 refresh token 字符串                                                                   | CLI 登录不产生也不清除；logout 删除    | CLI 仅清理兼容字段，不是当前 CLI 新登录的输出 |
+| 完整 key                  | 值结构/语义                                                                                                     | 基线 CLI 行为                          | 状态                                          |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------- | --------------------------------------------- |
+| `oauth:active_provider`   | provider 字符串；CLI ZAI 登录写 `zai`。是身份选择标记，不是 token                                               | 登录覆盖；logout 仅在值为 `zai` 时删除 | 当前主链路                                    |
+| `oauth:zai:access_token`  | 桌面保存 `/api/auth/z/login` 返回的 MaaS 业务 JWT；基线 CLI 保存 `ready.data.zai.access_token` 原始 OAuth token | ZAI 登录覆盖；logout 删除              | 旧版写入语义分裂，已修复，见下文 CLI-1        |
+| `zcodejwttoken`           | 后端 ready 响应 `data.token`，ZCode 应用身份 JWT；ZAI/BigModel 共用同名 key                                     | ZAI 登录覆盖；logout 无条件删除        | 当前主链路                                    |
+| `oauth:zai:user_info`     | `JSON.stringify(user)`；CLI user 为 `{user_id: string, avatar?: string, email?: string, name?: string}`         | ZAI 登录覆盖；logout 删除              | 当前主链路，非 token                          |
+| `oauth:zai:refresh_token` | 历史/其他 writer 可留下的 refresh token 字符串                                                                  | CLI 登录不产生也不清除；logout 删除    | CLI 仅清理兼容字段，不是当前 CLI 新登录的输出 |
 
 CLI OAuth ready 响应的源码类型仅含 `status`、`token`、`user`、`zai.access_token`，没有 refresh token 和持久化到期字段：[cli-oauth.ts:32](../../apps/zcode-cli/packages/adapters/src/auth/cli-oauth.ts#L32)。CLI 登录存储方法也没有 `expiresAt` 参数，因此不能从该方法推断存在应用 JWT 自动刷新管理。
 
@@ -802,7 +802,7 @@ Desktop Main external relay auth ------------------> 本机 credentialService
 | 场景                                            | 结果                                                                                | 结论范围                                                                                                 |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Desktop ZAI → BigModel、BigModel → ZAI 成功提交 | 两个方向均删除相反平台的命名空间 key；JWT 操作顺序为 delete → save；新 JWT 保留     | 当前 Repo 与 persistOAuthSession 源码方法的合成验证。没有验证 legacy key 全清，不等于真实 UI E2E 通过    |
-| CLI ZAI 登录                                    | 业务请求使用换得的 MaaS JWT；共享 access key 存原始 OAuth token                    | CLI-1 在审计基线复现，新版 CLI 已对齐写入语义                                                             |
+| CLI ZAI 登录                                    | 业务请求使用换得的 MaaS JWT；共享 access key 存原始 OAuth token                     | CLI-1 在审计基线复现，新版 CLI 已对齐写入语义                                                            |
 | CLI 从旧 BigModel 会话登录 ZAI                  | active 变为 zai，新 JWT 覆盖；旧 BigModel access/refresh/user 与旧 ZAI refresh 保留 | CLI-2 已确认：旧凭据清理不完整；不能把残留字段直接表述为两个 active provider 同时生效                    |
 | BigModel 会话执行 CLI logout                    | JWT 消失，active=bigmodel 与 BigModel namespace 保留                                | CLI-3 已确认：会话只清一半；正确问题不是删除了应保留的旧 JWT                                             |
 | Desktop cached restore 单独遇到 JWT 解密错误    | 抛错，active marker 未通过 Repo 的统一恢复逻辑清理                                  | 真实 restore 方法配合错误注入；需要补对应损坏恢复用例                                                    |
@@ -828,7 +828,7 @@ Desktop Main external relay auth ------------------> 本机 credentialService
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 通用存储加密、并发写、损坏 JSON 保留    | [credentialService.test.ts](../../packages/services/test/credentialService.test.ts)、[CLI auth.test.ts](../../apps/zcode-cli/packages/adapters/tests/auth.test.ts)                                                           |
 | Desktop 登录切平台、过期/损坏恢复、取消 | [oauthService.test.ts](../../packages/services/test/oauthService.test.ts)                                                                                                                                                    |
-| CLI 登录兑换和字段落盘                  | [auth-login.test.ts](../../apps/zcode-cli/packages/bootstrap/tests/auth-login.test.ts)；新版已断言共享 key 保存业务 token                                                                                                      |
+| CLI 登录兑换和字段落盘                  | [auth-login.test.ts](../../apps/zcode-cli/packages/bootstrap/tests/auth-login.test.ts)；新版已断言共享 key 保存业务 token                                                                                                    |
 | MCP OAuth、跨进程授权/刷新              | [mcp-oauth-refresh.test.ts](../../apps/zcode-cli/packages/adapters/tests/mcp-oauth-refresh.test.ts)、[mcp-oauth-cross-process.e2e.test.ts](../../apps/zcode-cli/packages/adapters/tests/mcp-oauth-cross-process.e2e.test.ts) |
 | 官方 MCP 的身份选择                     | [officialMcpCredentials.test.ts](../../packages/services/test/officialMcpCredentials.test.ts)                                                                                                                                |
 | 浏览器独立登录存储                      | [browserOAuthCredentialRepo.test.ts](../../packages/web/test/browserOAuthCredentialRepo.test.ts)                                                                                                                             |

@@ -4,6 +4,7 @@
 import { Emitter, type IDisposable } from "@zcode/rpc";
 import {
   parseRemoteWorkspaceIdentity,
+  remoteHostIdFromWorkspaceIdentity,
   type ManagedWorktreeCreation,
   type ManagedWorktreeCreationSettlement,
 } from "@zcode/shared";
@@ -42,6 +43,12 @@ export function createManagedWorktreeRouter(options: {
   local: IManagedWorktreeService;
   /** 在线、且握手声明了 managedWorktrees 能力的远端设备的 worktree 服务，按 sourceServerId。 */
   sources(): ReadonlyMap<string, IManagedWorktreeService>;
+  /**
+   * Web 直连独立 Server（standalone）的 base 持库宿主 id（可为 normalized sourceServerId 或
+   * hostId 形态 remote:server:<id>）：remote:server:<id> identity 命中它时就是本机服务，
+   * 不能当远端设备去 sources() 查找。桌面/stdio 装配不传，保持上游语义。
+   */
+  localSourceServerId?: string;
 }): ManagedWorktreeRouter {
   const changeEmitter = new Emitter<ManagedWorktreeCreation[]>();
   const settleEmitter = new Emitter<ManagedWorktreeCreationSettlement>();
@@ -94,7 +101,17 @@ export function createManagedWorktreeRouter(options: {
   function serviceOf(workspaceIdentity: string | undefined): IManagedWorktreeService | undefined {
     const identity = workspaceIdentity?.trim();
     if (!identity) return options.local;
-    const sourceServerId = parseRemoteWorkspaceIdentity(identity)?.sourceServerId;
+    const parsed = parseRemoteWorkspaceIdentity(identity);
+    const localSourceServerId = options.localSourceServerId?.trim();
+    if (
+      parsed?.kind === "server" &&
+      localSourceServerId &&
+      (parsed.sourceServerId === localSourceServerId ||
+        remoteHostIdFromWorkspaceIdentity(identity) === localSourceServerId)
+    ) {
+      return options.local;
+    }
+    const sourceServerId = parsed?.sourceServerId;
     return sourceServerId ? options.sources().get(sourceServerId) : undefined;
   }
 

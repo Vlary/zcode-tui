@@ -90,4 +90,3 @@ CLI、Desktop agent 与 SEA 复用 `apps/zcode-cli/packages/cli/scripts/build.mj
 
 不能用「dist 存在」自动推断已构建：源码变化后 dist 仍是上一代，会让改动静默不生效
 （见 `runBootstrapWithRemoteBuild` 的注释）。所以只认这个显式变量，本地开发不要设置。
-

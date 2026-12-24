@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1.7
+# ZCode 二开「构建/静态检查」工具镜像：宿主不装任何构建链，一切构建进容器。
+# 用法（见 .zcode 工作流 / docs）：
+#   docker build -f scripts/docker/Dockerfile.build-tools -t zcode-build:24 scripts/docker
+#   docker run --rm --user 1000:1000 -v "$PWD:/workspace" -w /workspace \
+#     -e HOME=/workspace/.cache/home -e CI=1 -e HUSKY=0 zcode-build:24 pnpm <script>
+FROM node:24.14.0-bookworm
+
+ARG PNPM_VERSION=10.33.2
+
+ENV CI=1 \
+    HUSKY=0 \
+    PNPM_HOME=/pnpm \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    TURBO_TELEMETRY_DISABLED=1
+
+ENV PATH="${PNPM_HOME}:${PATH}"
+
+# 构建链：native addon（cpu-features/node-pty 等 postinstall）需要 python3/make/g++；
+# 用 HTTPS 源避免代理误拦 URL 编码的 Debian 包路径（与 Dockerfile.desktop-e2e 同因）。
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update -qq && \
+    apt-get install -y --no-install-recommends \
+      bash \
+      ca-certificates \
+      curl \
+      g++ \
+      git \
+      make \
+      python3 \
+      xz-utils && \
+    rm -rf /var/lib/apt/lists/*
+
+# 直接全局安装固定版 pnpm，不走 corepack shim：
+# shim 在 --user 1000 下读不到 root 的 corepack 缓存，会在冷缓存时重新解析版本；
+# 一旦环境泄漏 COREPACK_ENABLE_PROJECT_SPEC=0（mise.toml 的 [env] 就设了它），
+# corepack 便忽略 packageManager 字段、回落到 registry latest（如 pnpm 12），
+# 而 pnpm 12 在 corepack 下拒绝自切换，直接 ERR_PNPM_BAD_PM_VERSION，
+# 且 pnpm 12 会改写 lockfileVersion 9.0 的锁文件，违背本仓库锁定的 pnpm 10 策略。
+# 直装真实 pnpm 二进制后版本固定为 10.33.2，不再受任何 corepack 环境变量影响。
+RUN npm install -g "pnpm@${PNPM_VERSION}"
+
+WORKDIR /workspace

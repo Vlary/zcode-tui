@@ -1,4 +1,5 @@
 import {
+  buildHelpAppConfigUrl,
   buildZCodeEndpointUrls,
   clientConfigReadOptionsSchema,
   parseClientConfigResponse,
@@ -12,6 +13,12 @@ import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import type { IClientConfigService } from "./clientConfig.js";
 
 const REQUEST_TIMEOUT_MS = 15_000;
+// 帮助配置是 Web 首屏的旁路数据：超时留在浏览器 10s 预算之内，让前端能收到失败响应后降级。
+const HELP_APP_CONFIG_TIMEOUT_MS = 8_000;
+const HELP_APP_CONFIG_CACHE_TTL_MS = 60 * 60 * 1000;
+// 该接口只下发开关与链接，超过上限的响应视为异常，不做无界透传。
+const HELP_APP_CONFIG_MAX_BODY_LENGTH = 512 * 1024;
+const HELP_APP_CONFIG_APP_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
 // 过期快照仍可用时最多等待刷新这么久；接口挂起不能让草稿判定、插件商店等入口一直卡住。
 const STALE_READ_WAIT_MS = 3_000;
 // 有快照时刷新失败的重试间隔；接口故障期间每个上下文每分钟最多请求一次。
@@ -36,6 +43,12 @@ interface CacheEntry {
   failing: boolean;
 }
 
+interface HelpAppConfigCacheEntry {
+  body?: string;
+  expiresAt: number;
+  pending?: Promise<string>;
+}
+
 /** 只返回已裁剪的配置；不同请求身份不共用快照或在飞请求。 */
 export function createClientConfigService(dependencies: {
   apiClient: ApiClient;
@@ -43,6 +56,44 @@ export function createClientConfigService(dependencies: {
   resolveZcodeJwtToken?: ZCodeJwtTokenResolver;
 }): IClientConfigService {
   const entries = new Map<string, CacheEntry>();
+  const helpAppConfigEntries = new Map<string, HelpAppConfigCacheEntry>();
+
+  async function fetchHelpAppConfigEnvelope(url: URL): Promise<string> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("Help app config request timed out"));
+      }, HELP_APP_CONFIG_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          const response = await dependencies.apiClient.request(url, {
+            method: "GET",
+            credentials: "omit",
+            redirect: "error",
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error(`Help app config HTTP ${response.status}`);
+          // 与 getSnapshot 相同：endpoint 可能在 await 期间变化，不能把新地址的响应算到旧地址上。
+          if (response.url && response.url !== url.toString()) {
+            throw new Error("Help app config request context changed");
+          }
+          const body = await response.text();
+          if (body.length > HELP_APP_CONFIG_MAX_BODY_LENGTH) {
+            throw new Error("Help app config response exceeded size limit");
+          }
+          return body;
+        })(),
+        timedOut,
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
 
   async function fetchResponse(
     url: URL,
@@ -153,6 +204,34 @@ export function createClientConfigService(dependencies: {
       // 过期快照只等待刷新片刻；超时或失败返回旧快照，请求在后台继续并写回所属上下文。
       const refreshed = await settleWithin(request, STALE_READ_WAIT_MS);
       return structuredClone(refreshed ?? entry.snapshot ?? stale);
+    },
+    async getHelpAppConfigEnvelope(options = {}) {
+      const requestedAppVersion = options.appVersion?.trim();
+      if (requestedAppVersion && !HELP_APP_CONFIG_APP_VERSION_PATTERN.test(requestedAppVersion)) {
+        throw new TypeError("Invalid app version for help app config");
+      }
+      const context = await dependencies.resolveRequestContext();
+      const appVersion = requestedAppVersion || context.appVersion;
+      // Web 端有意不传 platform（服务端拒绝 platform=web），转发时保持同一参数集合。
+      const url = new URL(buildHelpAppConfigUrl(context.endpointOrigin, appVersion));
+      const key = url.toString();
+      const entry = helpAppConfigEntries.get(key) ?? { expiresAt: 0 };
+      helpAppConfigEntries.set(key, entry);
+      if (entry.body !== undefined && entry.expiresAt > Date.now()) {
+        return entry.body;
+      }
+      if (!entry.pending) {
+        entry.pending = fetchHelpAppConfigEnvelope(url)
+          .then((body) => {
+            entry.body = body;
+            entry.expiresAt = Date.now() + HELP_APP_CONFIG_CACHE_TTL_MS;
+            return body;
+          })
+          .finally(() => {
+            entry.pending = undefined;
+          });
+      }
+      return await entry.pending;
     },
   };
 }

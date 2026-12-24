@@ -47,6 +47,10 @@ import type { CodeViewerSource } from "@/lib/codeViewer.js";
 import { getFileManagerLabel } from "@/workspace-file-tree/helpers.js";
 import { getWorkspaceFileRelativePath } from "@/workspace-file-tree/model.js";
 import { resolveWorkspaceEditorSelection } from "@/lib/workspaceEditorSelection.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import { logger } from "@/logger.js";
 
 // 导出类型供共用时间线以 import type 引用（构建期擦除，不把 open-with 子树带进公开页 bundle）。
@@ -106,16 +110,21 @@ export function OpenSplitButton({
   const platform = usePlatform();
 
   const previewSource = target.type === "file" ? target.previewSource : undefined;
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const matchedOpenContext = useWorkspaceOpenInEditorTarget({
     workspacePath: previewSource?.workspacePath,
     workspaceIdentity: previewSource?.workspaceIdentity,
     workspaceRemoteSessionId: previewSource?.workspaceRemoteSessionId,
   });
   const openInEditorRemoteTarget = matchedOpenContext.remoteTarget;
+  // Web 直连独立 Server 的 identity 是持库宿主自己的本机身份键；命中 base host 时仍按本机文件处理。
   const isRemoteSource = Boolean(
-    previewSource?.workspaceIdentity ||
     previewSource?.workspaceRemoteSessionId ||
-    matchedOpenContext.isRemoteWorkspace,
+      matchedOpenContext.isRemoteWorkspace ||
+      (previewSource?.workspaceIdentity &&
+        !isBaseWorkspaceHostIdentity(previewSource.workspaceIdentity, baseWorkspaceHostIds)),
   );
   const fileActions = useFileContextActions({
     canOpenLocalFileManager: Boolean(platform.canOpenLocalFiles),

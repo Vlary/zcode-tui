@@ -47,6 +47,12 @@ class ManagedCdpBrowserControlPort implements BrowserControlPort {
   readonly #options: ManagedCdpBrowserRuntimeOptions;
   readonly #closeTimeoutMs: number;
   readonly #closingSessionIds = new Set<string>();
+  /**
+   * 正在执行 closeSession 的会话（2026-11-23 standalone 修复）。与 #closingSessionIds 的分工：
+   * 后者拦截关闭期间在途的创建与请求，关闭完成后由下一次 agent 页面命令解除（见 execute）；
+   * 前者保证解除只发生在关闭真正结束之后。
+   */
+  readonly #closingInFlight = new Set<string>();
   readonly #pending = new Map<string, PendingRequest>();
   readonly #sessionPromises = new Map<string, Promise<ManagedCdpSession>>();
   readonly #sessions = new Map<string, ManagedCdpSession>();
@@ -94,6 +100,17 @@ class ManagedCdpBrowserControlPort implements BrowserControlPort {
     try {
       if (controller.signal.aborted) throw abortError();
       await this.ensureBrowser(controller.signal);
+      // 会话关闭完成后到达的新请求可以重新打开该会话（2026-11-23 standalone 修复）：长寿命宿主
+      // （Web standalone server）里同一个 sessionId 会在闲置停用后再次使用浏览器，closing 标记若
+      // 永不解除，该会话的浏览器能力就永久失效。只在关闭已结束且没有在途创建时解除——关闭进行中
+      // 或迟到的创建尚未回收时仍交给 ensureSession 拒绝，避免与回收竞争。
+      if (
+        this.#closingSessionIds.has(input.sessionId) &&
+        !this.#closingInFlight.has(input.sessionId) &&
+        !this.#sessionPromises.has(input.sessionId)
+      ) {
+        this.#closingSessionIds.delete(input.sessionId);
+      }
       const session = await this.ensureSession(input.sessionId);
       if (controller.signal.aborted) throw abortError();
       dispatched = true;
@@ -128,28 +145,33 @@ class ManagedCdpBrowserControlPort implements BrowserControlPort {
 
   async closeSession(input: BrowserControlListInput): Promise<void> {
     this.#closingSessionIds.add(input.sessionId);
-    for (const pending of this.#pending.values()) {
-      if (pending.sessionId === input.sessionId) pending.controller.abort(abortError());
-    }
-    const creating = this.#sessionPromises.get(input.sessionId);
-    if (creating) {
-      const settled = await waitForPromise(creating, this.#closeTimeoutMs);
-      if (!settled) {
-        // late launch/context 创建完成后仍需再次回收；closingSessionIds 防止它重新登记 session。
-        void creating.then(
-          async () => {
-            if (this.#sessions.size === 0) await this.closeBrowser();
-          },
-          async () => {
-            if (this.#sessions.size === 0) await this.closeBrowser();
-          },
-        );
+    this.#closingInFlight.add(input.sessionId);
+    try {
+      for (const pending of this.#pending.values()) {
+        if (pending.sessionId === input.sessionId) pending.controller.abort(abortError());
       }
+      const creating = this.#sessionPromises.get(input.sessionId);
+      if (creating) {
+        const settled = await waitForPromise(creating, this.#closeTimeoutMs);
+        if (!settled) {
+          // late launch/context 创建完成后仍需再次回收；closingSessionIds 防止它重新登记 session。
+          void creating.then(
+            async () => {
+              if (this.#sessions.size === 0) await this.closeBrowser();
+            },
+            async () => {
+              if (this.#sessions.size === 0) await this.closeBrowser();
+            },
+          );
+        }
+      }
+      const session = this.#sessions.get(input.sessionId);
+      this.#sessions.delete(input.sessionId);
+      if (session) await waitForPromise(session.close(), this.#closeTimeoutMs);
+      if (this.#sessions.size === 0) await this.closeBrowser();
+    } finally {
+      this.#closingInFlight.delete(input.sessionId);
     }
-    const session = this.#sessions.get(input.sessionId);
-    this.#sessions.delete(input.sessionId);
-    if (session) await waitForPromise(session.close(), this.#closeTimeoutMs);
-    if (this.#sessions.size === 0) await this.closeBrowser();
   }
 
   async close(): Promise<void> {

@@ -16,9 +16,7 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": [
-          "E2E_QUEUE_OPS_BLOCK_QUESTION"
-        ],
+        "lastUserMessageIncludes": ["E2E_QUEUE_OPS_BLOCK_QUESTION"],
         "bodyExcludes": [
           "Generate a concise title",
           "CRITICAL: Respond with TEXT ONLY",
@@ -65,17 +63,9 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "E2E_QUEUE_OPS_BLOCK_QUESTION",
-          "queue-block-question"
-        ],
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ],
-        "lastUserMessageIncludes": [
-          "queue-block-question"
-        ]
+        "bodyIncludes": ["E2E_QUEUE_OPS_BLOCK_QUESTION", "queue-block-question"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["queue-block-question"]
       },
       "response": {
         "statusCode": 200,
@@ -100,9 +90,7 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": [
-          "E2E_QUEUE_OPS_BLOCK_PERMISSION"
-        ],
+        "lastUserMessageIncludes": ["E2E_QUEUE_OPS_BLOCK_PERMISSION"],
         "bodyExcludes": [
           "Generate a concise title",
           "CRITICAL: Respond with TEXT ONLY",
@@ -149,17 +137,9 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "E2E_QUEUE_OPS_BLOCK_PERMISSION",
-          "queue-block-permission"
-        ],
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ],
-        "lastUserMessageIncludes": [
-          "queue-block-permission"
-        ]
+        "bodyIncludes": ["E2E_QUEUE_OPS_BLOCK_PERMISSION", "queue-block-permission"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["queue-block-permission"]
       },
       "response": {
         "statusCode": 200,
@@ -177,10 +157,7 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyIncludes": [
-          "Generate a concise title",
-          "E2E_QUEUE_OPS_"
-        ]
+        "bodyIncludes": ["Generate a concise title", "E2E_QUEUE_OPS_"]
       },
       "response": {
         "statusCode": 200,
@@ -203,17 +180,9 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": [
-          "E2E_SLOW_STREAM",
-          "E2E_QUEUE_OPS_"
-        ],
-        "bodyIncludes": [
-          "E2E_SLOW_STREAM"
-        ],
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ]
+        "lastUserMessageIncludes": ["E2E_SLOW_STREAM", "E2E_QUEUE_OPS_"],
+        "bodyIncludes": ["E2E_SLOW_STREAM"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
       },
       "response": {
         "statusCode": 200,
@@ -287,13 +256,8 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "bodyExcludes": [
-          "Generate a concise title",
-          "CRITICAL: Respond with TEXT ONLY"
-        ],
-        "bodyIncludes": [
-          "E2E_QUEUE_OPS_"
-        ]
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_QUEUE_OPS_"]
       },
       "captured": {
         "capturedAt": "2026-06-04T06:43:23.594Z",

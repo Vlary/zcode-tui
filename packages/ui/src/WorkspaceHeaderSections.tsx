@@ -7,7 +7,10 @@ import {
 import { resolveWorkspaceRemoteSessionId } from "@/lib/workspaceServiceResolver.js";
 import { RemoteConnectionStateIcon } from "@/remote-connection/RemoteConnectionStateIcon.js";
 import { useRemoteProjectPresentationFacts } from "@/hooks/RemoteProjectPresentationContext.js";
-import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import {
   formatRemoteDeviceName,
   resolveRemoteConnectionPresentation,
@@ -317,8 +320,16 @@ export function WorkspaceHeaderTitleSection({
         fallbackLabel: intl.formatMessage({ id: "git.branchSwitcher.label" }),
       })
     : null;
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
+  // Web 直连独立 Server 的 identity（remote:server:<id>:<path>）是持库宿主自己的本机身份键，
+  // 不是待连接的远程 attachment；命中 base host 时按本地展示，否则标题栏会画成「远程离线设备」。
   const isRemoteWorkspace = Boolean(
-    remoteWorkspaceHostLabel || workspaceIdentity?.trim() || remoteSessionId,
+    remoteWorkspaceHostLabel ||
+      remoteSessionId ||
+      (workspaceIdentity?.trim() &&
+        !isBaseWorkspaceHostIdentity(workspaceIdentity, baseWorkspaceHostIds)),
   );
   // 同步入口打开数据同步弹窗：设备取自 tab 的 workspace identity，MCP 按当前项目做 workspace 映射。
   const dataSync = useDataSyncEntry();
@@ -692,7 +703,7 @@ export function WorkspaceHeaderTitleSection({
                 Item={DropdownMenuItem}
                 Separator={DropdownMenuSeparator}
                 onRestartTask={
-                  activeSessionId && !readOnlyReason
+                  activeSessionId && !readOnlyReason && !activeTaskMeta?.harness
                     ? () => {
                         void taskRestart.restart();
                       }

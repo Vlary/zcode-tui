@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1.7
+# ZCode Web 独立部署镜像：只跑构建产物（server dist + web dist + zcode.cjs），不装构建链。
+# 内置 Chromium 供 server 进程内的 ManagedCdp browser-use（ZCODE_BROWSER_EXECUTABLE 指向它）。
+# 用法：
+#   docker build -f scripts/docker/Dockerfile.web-deploy -t zcode-web-deploy:24 scripts/docker
+#   docker run -d --name <container> -p <host-port>:3030 \
+#     --env-file .cache/deploy/<container>.env \
+#     -v "$PWD:/workspace:ro" -v zcode-web-data:/data \
+#     zcode-web-deploy:24 node /workspace/packages/server/dist/entry-http.js
+# 注意：容器内监听 3030（server 默认端口），宿主映射端口必须与默认端口不同（如 <host-port>）。
+FROM node:24.14.0-bookworm-slim
+
+# slim 基础镜像不带 ca-certificates：必须先用默认 HTTP 源装 CA，才能切 HTTPS 源装其余包
+# （否则 apt-get update 无法验证 TLS，exitCode 100）。
+RUN apt-get update -qq && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update -qq && \
+    apt-get install -y --no-install-recommends \
+      chromium \
+      fonts-noto-cjk \
+      fonts-noto-color-emoji \
+      procps && \
+    rm -rf /var/lib/apt/lists/* && \
+    # chromium 在 slim 里的实际路径固定为 /usr/bin/chromium（browser-control env 依赖它）。
+      test -x /usr/bin/chromium
+
+WORKDIR /workspace

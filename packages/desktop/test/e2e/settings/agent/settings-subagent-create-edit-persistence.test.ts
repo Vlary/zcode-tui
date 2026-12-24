@@ -323,7 +323,8 @@ describe("Settings subagent 创建/编辑文件持久化 E2E", () => {
         name: reservedName,
         description: "Reserved names must be rejected in any letter case",
         model: ALTERNATE_MODEL,
-        systemPrompt: "Reserved names collide with built-in agents once the file name is lowercased.",
+        systemPrompt:
+          "Reserved names collide with built-in agents once the file name is lowercased.",
       });
       await $(SUBAGENT_FORM_SELECTOR).$('button[type="submit"]').click();
       await browser.waitUntil(

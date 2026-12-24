@@ -65,6 +65,8 @@ interface QuickPickCommandHandlers {
   openTerminalTab: () => void;
   openBrowserTab: () => void;
   openReviewTab: () => void;
+  /** Web（standalone server）Agent 浏览器控制面板；缺省不注册命令。 */
+  openWebBrowserControl?: () => void;
   /** 只有桌面本机 Host 提供扩展门面时才有（docs/plugins/extension-host.md §12.1）。 */
   reloadExtensions?: () => void;
   /** 打开扩展日志标签（§16.8）：与 reloadExtensions 同一条件。 */
@@ -77,6 +79,8 @@ interface CreateQuickPickCommandsOptions {
   isSidebarVisible: boolean;
   isLoggedIn: boolean;
   supportsEmbeddedBrowser?: boolean;
+  /** Web（standalone server）Agent 浏览器控制面板是否可用（与 webview 面板独立门控）。 */
+  supportsWebBrowserControl?: boolean;
   supportsTerminal?: boolean;
   supportsReview?: boolean;
   themeTarget: "dark" | "light";
@@ -95,6 +99,7 @@ export function createQuickPickCommands({
   isSidebarVisible,
   isLoggedIn,
   supportsEmbeddedBrowser = true,
+  supportsWebBrowserControl = false,
   supportsTerminal = true,
   supportsReview = true,
   themeTarget,
@@ -187,6 +192,29 @@ export function createQuickPickCommands({
             icon: "browser",
             keywords: ["add", "browser", "tab", "preview", "添加浏览器", "浏览器标签"],
             run: handlers.openBrowserTab,
+          } satisfies QuickPickCommand,
+        ]
+      : []),
+    // 评审修订（app-shell 语义）：Web Agent 浏览器控制面板走独立命令与门控，
+    // 不复用 toggle-preview/add-browser-tab 的 webview 面板语义。
+    ...(supportsWebBrowserControl && handlers.openWebBrowserControl
+      ? [
+          {
+            id: "open-web-browser-control",
+            sectionId: "panels",
+            titleId: "quickPick.command.openWebBrowserControl",
+            icon: "browser",
+            keywords: [
+              "agent",
+              "browser",
+              "server",
+              "headless",
+              "screenshot",
+              "浏览器",
+              "控制",
+              "截图",
+            ],
+            run: handlers.openWebBrowserControl,
           } satisfies QuickPickCommand,
         ]
       : []),

@@ -43,6 +43,7 @@
     "./credential-security": "./src/credential-security/module.ts"
   },
   "scripts": {
+    "build": "tsc",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix"
   },

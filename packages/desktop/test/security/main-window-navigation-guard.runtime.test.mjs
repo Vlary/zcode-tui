@@ -105,49 +105,68 @@ app.whenReady().then(async () => {
 `;
 }
 
-test("挂载 window.zcode 的主窗口与更新状态窗口都拦截外部顶层导航，应用入口可用", { timeout: 120000 }, async () => {
-  const base = await mkdtemp(join(tmpdir(), "zcode-nav-guard-"));
-  const appDir = join(base, "app");
-  const mainDir = join(appDir, "main");
-  const rendererDir = join(appDir, "renderer");
-  await mkdir(mainDir, { recursive: true });
-  await mkdir(rendererDir, { recursive: true });
-  await mkdir(join(appDir, "renderer-evil"), { recursive: true });
-  await writeFile(join(rendererDir, "index.html"), "<title>app</title>");
-  await writeFile(join(rendererDir, "second.html"), "<title>second</title>");
-  await writeFile(join(appDir, "renderer-evil", "x.html"), "<title>sibling</title>");
-  const harnessPath = join(mainDir, "harness.cjs");
-  await writeFile(
-    harnessPath,
-    harnessSource({ guard: await guardSource(), mainDir, userData: join(base, "user-data") }),
-  );
+test(
+  "挂载 window.zcode 的主窗口与更新状态窗口都拦截外部顶层导航，应用入口可用",
+  { timeout: 120000 },
+  async () => {
+    const base = await mkdtemp(join(tmpdir(), "zcode-nav-guard-"));
+    const appDir = join(base, "app");
+    const mainDir = join(appDir, "main");
+    const rendererDir = join(appDir, "renderer");
+    await mkdir(mainDir, { recursive: true });
+    await mkdir(rendererDir, { recursive: true });
+    await mkdir(join(appDir, "renderer-evil"), { recursive: true });
+    await writeFile(join(rendererDir, "index.html"), "<title>app</title>");
+    await writeFile(join(rendererDir, "second.html"), "<title>second</title>");
+    await writeFile(join(appDir, "renderer-evil", "x.html"), "<title>sibling</title>");
+    const harnessPath = join(mainDir, "harness.cjs");
+    await writeFile(
+      harnessPath,
+      harnessSource({ guard: await guardSource(), mainDir, userData: join(base, "user-data") }),
+    );
 
-  const env = { ...process.env };
-  delete env.ELECTRON_RENDERER_URL;
-  delete env.ELECTRON_RUN_AS_NODE;
-  const output = await new Promise((resolveRun, rejectRun) => {
-    const child = spawn(electronBinary, [harnessPath], { env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", () => {});
-    child.on("error", rejectRun);
-    child.on("exit", () => resolveRun(stdout));
-  });
-  const line = output.split("\n").find((entry) => entry.startsWith("RESULT ") || entry.startsWith("ERROR "));
-  assert.ok(line?.startsWith("RESULT "), `Electron harness 未返回结果：${output.slice(-800)}`);
-  const result = JSON.parse(line.slice("RESULT ".length));
+    const env = { ...process.env };
+    delete env.ELECTRON_RENDERER_URL;
+    delete env.ELECTRON_RUN_AS_NODE;
+    const output = await new Promise((resolveRun, rejectRun) => {
+      const child = spawn(electronBinary, [harnessPath], {
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", () => {});
+      child.on("error", rejectRun);
+      child.on("exit", () => resolveRun(stdout));
+    });
+    const line = output
+      .split("\n")
+      .find((entry) => entry.startsWith("RESULT ") || entry.startsWith("ERROR "));
+    assert.ok(line?.startsWith("RESULT "), `Electron harness 未返回结果：${output.slice(-800)}`);
+    const result = JSON.parse(line.slice("RESULT ".length));
 
-  for (const name of ["main", "update-status"]) {
-    const window = result[name];
-    assert.ok(window.loadedUrl.endsWith("/renderer/index.html"), `${name} 应用入口未加载`);
-    assert.ok(window.internalUrl.endsWith("/renderer/second.html"), `${name} 应用内导航应保持可用`);
-    assert.ok(window.urlAfterExternal.endsWith("/renderer/second.html"), `${name} 外部导航不应改变地址`);
-    assert.ok(window.urlAfterSibling.endsWith("/renderer/second.html"), `${name} 同名前缀兄弟目录不应放行`);
-    assert.equal(window.externalRequests, 0, `${name} 不应向外部地址发出请求`);
-  }
-  assert.equal(
-    result.warnings.filter((message) => message.includes("blocked window top-level navigation")).length,
-    4,
-    "两个窗口各应记录两次拦截日志（外部地址、兄弟目录）",
-  );
-});
+    for (const name of ["main", "update-status"]) {
+      const window = result[name];
+      assert.ok(window.loadedUrl.endsWith("/renderer/index.html"), `${name} 应用入口未加载`);
+      assert.ok(
+        window.internalUrl.endsWith("/renderer/second.html"),
+        `${name} 应用内导航应保持可用`,
+      );
+      assert.ok(
+        window.urlAfterExternal.endsWith("/renderer/second.html"),
+        `${name} 外部导航不应改变地址`,
+      );
+      assert.ok(
+        window.urlAfterSibling.endsWith("/renderer/second.html"),
+        `${name} 同名前缀兄弟目录不应放行`,
+      );
+      assert.equal(window.externalRequests, 0, `${name} 不应向外部地址发出请求`);
+    }
+    assert.equal(
+      result.warnings.filter((message) => message.includes("blocked window top-level navigation"))
+        .length,
+      4,
+      "两个窗口各应记录两次拦截日志（外部地址、兄弟目录）",
+    );
+  },
+);

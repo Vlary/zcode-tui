@@ -23,7 +23,11 @@ export interface ProjectMigrationContext {
 export interface ProjectStorageContract {
   /** 加法升级后同事务交接旧版本新增行/删除/标题意图；每次启动调用，不重算已处理的 NULL。 */
   migrate(db: DatabaseSync, context: ProjectMigrationContext): Promise<MigrationResult>;
-  repository(db: DatabaseSync, hostId?: string): ProjectRepositoryContract;
+  repository(
+    db: DatabaseSync,
+    hostId?: string,
+    ownerScope?: import("#src/project-storage/remote-policy.js").HostOwnerScope,
+  ): ProjectRepositoryContract;
   admitTaskIdentity(
     db: DatabaseSync,
     task: ProjectTaskRef & { forkedFromTaskId?: string },

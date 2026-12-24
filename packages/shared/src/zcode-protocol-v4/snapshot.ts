@@ -25,6 +25,13 @@ export {
   type SessionConfigState,
   type SessionModelTransition,
 } from "./session-config.js";
+export { harnessCommandSchema, type HarnessCommand } from "./harness-commands.js";
+export {
+  harnessConfigOptionSchema,
+  harnessModesSchema,
+  type HarnessConfigOption,
+  type HarnessModes,
+} from "./harness-options.js";
 // ── SessionControl ──
 export const sessionPhaseSchema = z.enum([
   // draft 裁决保留——纯内存态、sessions-index 可见、无 row、

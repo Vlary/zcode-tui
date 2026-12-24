@@ -483,7 +483,8 @@ export function PermissionDialog({
   remoteSessionId,
   workflowSessionModel,
   provider,
-  isWebRemoteControl = false,
+  // FP5 泛化后 iOS 防缩放只看触屏视口；prop 保留兼容既有调用方传参。
+  isWebRemoteControl: _isWebRemoteControl = false,
   responding = false,
   responseError,
   permissionMode,
@@ -547,10 +548,9 @@ export function PermissionDialog({
   const presentationCapabilities = useToolPresentationHostCapabilities(workspacePath);
   const isMobileTextInputViewport = useIsMobileTextInputViewport();
   // Bug 根因：反馈输入也会渲染在手机 Web 远控的 PermissionDialog 中，14px 输入框聚焦时会触发 iOS 页面放大。
-  // 与 composer 复用同一套视口判断和 16px 兼容 token，桌面和非远控 Web 保持原有字号。
+  // 与 composer 复用同一套视口判断和 16px 兼容 token；FP5 泛化后主界面 Web 窄触屏视口同样生效。
   const avoidIosInputFocusZoom = shouldAvoidIosInputFocusZoom({
     isMobileTextInputViewport,
-    isWebRemoteControl,
   });
   // M5②.5 store 耦合剥离：主题/代码预览设置在宿主处取 store，向下走 props/render context。
   const theme = useZCodeStoreWithDefault((state) => state.theme, "system");

@@ -3,6 +3,8 @@ import type { ZCodeTaskRuntimeStatus } from "@zcode/shared";
 type ChatPlaceholderMessageKey =
   | "chat.placeholder.newTask"
   | "chat.placeholder.newTaskMobile"
+  | "chat.placeholder.harness"
+  | "chat.placeholder.harnessMobile"
   | "chat.placeholder.followUpAsk"
   | "chat.placeholder.followUpQueue";
 
@@ -10,12 +12,23 @@ export function resolveChatPlaceholderKey(options: {
   hasHistoryMessages: boolean;
   isTaskProcessing: boolean;
   compactNewTask?: boolean;
+  /** harness 草稿所选 harness 的名称；null/缺省 = ZCode 本体路径，文案不变。 */
+  harnessName?: string | null;
 }): ChatPlaceholderMessageKey {
-  const { compactNewTask = false, hasHistoryMessages, isTaskProcessing } = options;
+  const {
+    compactNewTask = false,
+    harnessName = null,
+    hasHistoryMessages,
+    isTaskProcessing,
+  } = options;
 
   // 首发已提交但消息投影尚未到达时仍是处理态，不能因空历史闪回新任务提示。
   if (isTaskProcessing) return "chat.placeholder.followUpQueue";
   if (!hasHistoryMessages) {
+    if (harnessName !== null) {
+      // 单行输入框放不下完整文案，与 ZCode 的 compact 档同口径换短版。
+      return compactNewTask ? "chat.placeholder.harnessMobile" : "chat.placeholder.harness";
+    }
     return compactNewTask ? "chat.placeholder.newTaskMobile" : "chat.placeholder.newTask";
   }
 

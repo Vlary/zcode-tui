@@ -112,14 +112,21 @@ function resolveLegacyBundledResourceRoots(moduleDir?: string): Array<string | n
   ];
 }
 
-export function findZCodeAgentRuntimeBinary(): string | null {
+/**
+ * 解析链探测结果。
+ * path 为实际命中的入口，candidates 保留完整尝试顺序（含不存在的候选），
+ * 供启动自检日志一次列出“缺了哪些路径”，不包含任何凭据。
+ */
+export interface ZCodeAgentRuntimeProbe {
+  path: string | null;
+  candidates: string[];
+}
+
+function collectZCodeAgentRuntimeBinaryCandidates(): string[] {
   const runtime = ZCODE_AGENT_RUNTIME;
   const entrySegments = runtime.resolveEntrySegments(process.platform);
   const resourceSegments = [runtime.bundledResourceDir, ...entrySegments];
   const envPath = process.env[runtime.binaryEnvVar];
-  if (envPath && existsSync(envPath)) {
-    return envPath;
-  }
 
   // import.meta.dirname 在打包后的 CJS bundle（zcode-server.cjs）中是 undefined，
   // 直接传给 resolvePath 会报 "paths[0]" argument must be of type string。
@@ -128,15 +135,25 @@ export function findZCodeAgentRuntimeBinary(): string | null {
   const platformScopedRoots = resolvePlatformScopedBundledAgentRoots(moduleDir);
   const legacyRoots = resolveLegacyBundledResourceRoots(moduleDir);
 
-  const candidates = [
+  return [
+    envPath ?? null,
     packagedResourcesPath ? resolvePath(packagedResourcesPath, ...resourceSegments) : null,
     resolvePath(homedir(), ".zcode", "server", "agents", ...resourceSegments),
     ...platformScopedRoots.map((root) =>
       root ? resolvePath(root, runtime.bundledResourceDir, ...entrySegments) : null,
     ),
     ...legacyRoots.map((root) => (root ? resolvePath(root, ...resourceSegments) : null)),
-  ];
-  return resolveExistingPath(candidates);
+  ].filter((candidate): candidate is string => Boolean(candidate));
+}
+
+/** 探测已部署的原生 binary；行为与旧 findZCodeAgentRuntimeBinary 完全一致。 */
+export function probeZCodeAgentRuntimeBinary(): ZCodeAgentRuntimeProbe {
+  const candidates = collectZCodeAgentRuntimeBinaryCandidates();
+  return { path: resolveExistingPath(candidates), candidates };
+}
+
+export function findZCodeAgentRuntimeBinary(): string | null {
+  return probeZCodeAgentRuntimeBinary().path;
 }
 
 /**
@@ -145,7 +162,7 @@ export function findZCodeAgentRuntimeBinary(): string | null {
  * 候选目录与 findZCodeAgentRuntimeBinary 完全平行，只是入口换成平台无关的 nodeBundleEntryFile。
  * 不查 GLM_BINARY_PATH——那个 env 指向原生二进制，语义不同。
  */
-export function findZCodeAgentRuntimeNodeBundle(): string | null {
+function collectZCodeAgentRuntimeNodeBundleCandidates(): string[] {
   const runtime = ZCODE_AGENT_RUNTIME;
   const entrySegments = runtime.resolveNodeBundleSegments();
   const resourceSegments = [runtime.bundledResourceDir, ...entrySegments];
@@ -156,15 +173,80 @@ export function findZCodeAgentRuntimeNodeBundle(): string | null {
   const platformScopedRoots = resolvePlatformScopedBundledAgentRoots(moduleDir);
   const legacyRoots = resolveLegacyBundledResourceRoots(moduleDir);
 
-  const candidates = [
+  return [
     packagedResourcesPath ? resolvePath(packagedResourcesPath, ...resourceSegments) : null,
     resolvePath(homedir(), ".zcode", "server", "agents", ...resourceSegments),
     ...platformScopedRoots.map((root) =>
       root ? resolvePath(root, runtime.bundledResourceDir, ...entrySegments) : null,
     ),
     ...legacyRoots.map((root) => (root ? resolvePath(root, ...resourceSegments) : null)),
-  ];
-  return resolveExistingPath(candidates);
+  ].filter((candidate): candidate is string => Boolean(candidate));
+}
+
+/** 探测 Electron/已部署目录里的 zcode.cjs；行为与旧 findZCodeAgentRuntimeNodeBundle 一致。 */
+export function probeZCodeAgentRuntimeNodeBundle(): ZCodeAgentRuntimeProbe {
+  const candidates = collectZCodeAgentRuntimeNodeBundleCandidates();
+  return { path: resolveExistingPath(candidates), candidates };
+}
+
+export function findZCodeAgentRuntimeNodeBundle(): string | null {
+  return probeZCodeAgentRuntimeNodeBundle().path;
+}
+
+/** 从 server 入口向上回溯的层数：dist → server → packages → app 只需 3 级，留出发布布局余量。 */
+const SERVER_ENTRY_ANCESTOR_DEPTH = 6;
+
+function resolveServerEntryAnchorDirs(entryAnchorDirs?: string[]): string[] {
+  if (entryAnchorDirs && entryAnchorDirs.length > 0) {
+    return entryAnchorDirs.map((dir) => resolvePath(dir));
+  }
+  const anchors: string[] = [];
+  // 打包后服务端入口是 ESM bundle（entry-http.standalone.mjs / entry-http.js），
+  // import.meta.dirname 指向该入口所在目录；这是“与 server 同目录”的首选锚点。
+  const moduleDir: string | undefined = import.meta.dirname;
+  if (moduleDir) {
+    anchors.push(resolvePath(moduleDir));
+  }
+  // CJS 单文件 bundle 里 import.meta.dirname 为 undefined，argv[1] 仍是入口脚本路径。
+  const entryArg = process.argv[1];
+  if (entryArg) {
+    anchors.push(dirname(resolvePath(entryArg)));
+  }
+  return [...new Set(anchors)];
+}
+
+/**
+ * 与 server 入口同目录（及上溯若干级）的 agent bundle。
+ *
+ * 独立部署/容器形态没有 monorepo 仓库、没有 Electron runtime、也没有
+ * ~/.zcode/server/agents/glm，默认解析链会全部落空；但发布包把 zcode.cjs
+ * 与 server 入口放在同一棵目录树下（容器里是 /app/zcode.cjs 与
+ * /app/packages/server/dist/entry-http.standalone.mjs）。
+ * 这里只做路径发现，不改变任何已有候选的优先级；由调用方排在最后兜底。
+ */
+export function probeZCodeAgentServerSiblingNodeBundle(
+  entryAnchorDirs?: string[],
+): ZCodeAgentRuntimeProbe {
+  const runtime = ZCODE_AGENT_RUNTIME;
+  const entrySegments = runtime.resolveNodeBundleSegments();
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  for (const anchor of resolveServerEntryAnchorDirs(entryAnchorDirs)) {
+    let current = anchor;
+    for (let depth = 0; depth <= SERVER_ENTRY_ANCESTOR_DEPTH; depth += 1) {
+      const candidate = resolvePath(current, ...entrySegments);
+      if (!seen.has(candidate)) {
+        seen.add(candidate);
+        candidates.push(candidate);
+      }
+      const parent = dirname(current);
+      if (parent === current) {
+        break;
+      }
+      current = parent;
+    }
+  }
+  return { path: resolveExistingPath(candidates), candidates };
 }
 
 /** 根据 provider 查找对应 binary 路径 */

@@ -103,6 +103,10 @@ import {
 import type { CodePreviewSettings } from "@/lib/codePreviewSettings.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useOptionalPlatform, usePlatform } from "@/hooks/usePlatform.js";
 import { FileApplicationChoices, FileSaveAsMenuItem } from "@/file-menu/index.js";
@@ -1688,15 +1692,21 @@ function ScopedMessageFileLink({ className, fileIconSrc, fileLink, onOpen }: Mes
     fileLink.workspaceIdentity,
   );
   const [pathKind, setPathKind] = useState<"file" | "directory" | null>(null);
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const openInEditorContext = useWorkspaceOpenInEditorTarget({
     workspacePath: fileLink.workspacePath,
     workspaceIdentity: fileLink.workspaceIdentity,
     workspaceRemoteSessionId: fileLink.workspaceRemoteSessionId,
   });
+  // Web 直连独立 Server 的 identity 是持库宿主自己的本机身份键，不是远程 attachment；
+  // 命中 base host 时仍走本机文件动作（本机应用列表 / 打开方式菜单 / 文件管理器）。
   const isRemote = Boolean(
-    fileLink.workspaceIdentity ||
     fileLink.workspaceRemoteSessionId ||
-    openInEditorContext.isRemoteWorkspace,
+      openInEditorContext.isRemoteWorkspace ||
+      (fileLink.workspaceIdentity &&
+        !isBaseWorkspaceHostIdentity(fileLink.workspaceIdentity, baseWorkspaceHostIds)),
   );
   // 与 OpenSplitButton 的「在 Finder / 资源管理器中打开」同源：本机或 WSL 才能定位，SSH 等远程不显示。
   const fileActions = useFileContextActions({

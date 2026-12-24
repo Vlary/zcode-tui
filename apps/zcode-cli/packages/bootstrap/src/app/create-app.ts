@@ -54,10 +54,12 @@ import {
   type MessageId,
 } from "@zcode/contracts";
 import {
+  isBaseServerHostIdentity,
   isOfficePreviewPayload,
   isRemoteWorkspaceIdentity,
   isTextLikePreviewPayload,
   resolveZCodeRuntimeEnv,
+  ZCODE_BASE_WORKSPACE_HOST_ID_ENV,
 } from "@zcode/shared";
 import {
   ZCODE_ATTACHMENT_FAULT_CODES,
@@ -1090,8 +1092,18 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       providerRuntimeHeadersPort: options.providerRuntimeHeadersPort,
       readReplyLanguage: options.readReplyLanguage,
       resolveEffectiveModelSelection: options.resolveEffectiveModelSelection,
-      isRemoteWorkspace: () =>
-        isRemoteWorkspaceIdentity(runtimeConfig.memory?.workspaceIdentity ?? ""),
+      // Web 直连独立 Server 的 identity（remote:server:<id>:<path>）是持库宿主自己的本机身份键，
+      // Host 经 spawn env 下发 base host id 后按本地分支执行（MCP 工具目录与项目记忆整理不被禁用）。
+      isRemoteWorkspace: () => {
+        const workspaceIdentity = runtimeConfig.memory?.workspaceIdentity;
+        return (
+          isRemoteWorkspaceIdentity(workspaceIdentity ?? "") &&
+          !isBaseServerHostIdentity(
+            workspaceIdentity,
+            (options.env ?? process.env)[ZCODE_BASE_WORKSPACE_HOST_ID_ENV],
+          )
+        );
+      },
       permissionBroker: options.permissionBroker,
       permissionService,
       workflowPort: scriptWorkflowFacade.workflowPort,

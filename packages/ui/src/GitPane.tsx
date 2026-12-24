@@ -46,6 +46,10 @@ import { GitPaneChangeCard } from "@/GitPaneChangeCard.js";
 import { getFileChangeFindState } from "@/GitPane/fileChangeFindSearch.js";
 import { logger } from "@/logger.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
+import {
+  isBaseWorkspaceHostIdentity,
+  useRemoteWorkspaceSessionStore,
+} from "@/store/remoteWorkspaceSessionStore.js";
 import { resolveTheme } from "@/useTheme.js";
 import { getWorkspaceFileRelativePath } from "@/workspace-file-tree/model.js";
 
@@ -96,16 +100,25 @@ export function GitPane({
   const { intl } = useZCodeIntl();
   const theme = useZCodeStore((state) => state.theme);
   const codePreviewSettings = useZCodeStore((state) => state.codePreviewSettings);
+  const baseWorkspaceHostIds = useRemoteWorkspaceSessionStore(
+    (state) => state.baseWorkspaceHostIds,
+  );
   const workspaceOpenTarget = useWorkspaceOpenInEditorTarget({
     workspacePath,
     workspaceIdentity,
     workspaceRemoteSessionId,
   });
+  // Web 直连独立 Server 的 identity 是持库宿主自己的本机身份键；命中 base host 时仍按本机文件处理。
+  const isRemoteWorkspace =
+    Boolean(workspaceRemoteSessionId) ||
+    Boolean(
+      workspaceIdentity?.trim() &&
+        !isBaseWorkspaceHostIdentity(workspaceIdentity, baseWorkspaceHostIds),
+    ) ||
+    workspaceOpenTarget.isRemoteWorkspace;
   const fileActions = useFileContextActions({
     canOpenLocalFileManager: Boolean(isDesktop),
-    isRemoteWorkspace:
-      Boolean(workspaceRemoteSessionId || workspaceIdentity?.trim()) ||
-      workspaceOpenTarget.isRemoteWorkspace,
+    isRemoteWorkspace,
     remoteTarget: workspaceOpenTarget.remoteTarget,
     workspaceIdentity,
   });

@@ -12,7 +12,8 @@
  * 独立输入展示壳，不承载会话编排逻辑，仅做三处适配：
  * 1. useChatViewActiveTaskProvider 来自 @/v4/activeTaskProvider.js（配置面读取）；
  * 2. ChatComposerPasteEvent 收口为本文件导出的结构类型；
- * 3. mention 面板用 enableMentionPanel 控制；slash command 始终读取 CLI workspace catalog。
+ * 3. mention 面板用 enableMentionPanel 控制；slash command 面板用 enableSlashPanel 控制
+ *    （默认开，读 CLI workspace catalog；会话交给外部 agent 时关闭，文本原样发送）。
  */
 import { $getPromptMarkdown } from "@/mentions/promptSerialization.js";
 import { PromptClipboardPlugin } from "@/mentions/PromptClipboardPlugin.js";
@@ -57,6 +58,7 @@ import {
 } from "lexical";
 import { SlashCommandPlugin } from "./SlashCommandPlugin.js";
 import type { AppSlashCommand } from "./slashCommandHelpers.js";
+import type { HarnessCommand } from "@zcode/shared/zcode-protocol-v4";
 import { MentionPlugin } from "./mentions/MentionPlugin.js";
 import { useChatViewActiveTaskProvider } from "@/v4/activeTaskProvider.js";
 import {
@@ -1692,8 +1694,15 @@ interface LexicalChatInputProps {
   excludedSlashCommandNames?: readonly string[];
   /** App 层本地斜杠命令（如 `/side`），选中即执行 UI 行为，不发送。 */
   appSlashCommands?: readonly AppSlashCommand[];
+  /**
+   * 外部 agent harness 的命令目录（快照 config.harness.commands）。给出时 `/` 面板的
+   * 命令建议只来自该目录（技能/子智能体分组为空）；undefined = ZCode 既有行为。
+   */
+  externalSlashCommands?: readonly HarnessCommand[];
   /** mention（@/#）面板开关。v4 数据面未就绪时显式关闭，入口保留。 */
   enableMentionPanel?: boolean;
+  /** slash command 面板开关（含技能/子智能体分组）。会话交给外部 agent 时关闭：命令由该 agent 解释。 */
+  enableSlashPanel?: boolean;
   /** 调用方额外挂在同一个 LexicalComposer 里的插件（如设计模式元素 token 同步） */
   extraPlugins?: React.ReactNode;
 }
@@ -1729,8 +1738,10 @@ export function LexicalChatInput({
   onPaste,
   excludedSlashCommandNames,
   appSlashCommands,
+  externalSlashCommands,
   extraPlugins,
   enableMentionPanel = true,
+  enableSlashPanel = true,
 }: LexicalChatInputProps) {
   const inputMountedAtRef = useRef(Date.now());
   const lastReadyLogKeyRef = useRef<string | null>(null);
@@ -1874,19 +1885,23 @@ export function LexicalChatInput({
           <EditablePlugin editable={!disabled} />
           <E2ELexicalInputBridgePlugin inputTestId={inputTestId} />
           <EditorApiPlugin editorApiRef={editorApiRef} />
-          <LeadingChineseSlashAliasPlugin disabled={disabled} />
+          {/* 行首顿号→斜杠的别名替换只为 slash 面板服务：面板关闭（外部 agent 会话）时不改写用户输入。 */}
+          <LeadingChineseSlashAliasPlugin disabled={disabled || !enableSlashPanel} />
           <PasteCapturePlugin disabled={disabled} onPaste={onPaste} />
         </div>
-        <SlashCommandPlugin
-          workspacePath={workspacePath}
-          workspaceIdentity={workspaceIdentity}
-          sessionId={skillCatalogSessionId ?? taskId}
-          provider={activeTaskProvider}
-          container={triggerPanelContainer}
-          disabled={disabled}
-          excludedCommandNames={excludedSlashCommandNames}
-          appCommands={appSlashCommands}
-        />
+        {enableSlashPanel ? (
+          <SlashCommandPlugin
+            workspacePath={workspacePath}
+            workspaceIdentity={workspaceIdentity}
+            sessionId={skillCatalogSessionId ?? taskId}
+            provider={activeTaskProvider}
+            container={triggerPanelContainer}
+            disabled={disabled}
+            excludedCommandNames={excludedSlashCommandNames}
+            appCommands={appSlashCommands}
+            externalCommands={externalSlashCommands}
+          />
+        ) : null}
         {enableMentionPanel ? (
           <MentionPlugin
             workspacePath={workspacePath}
